@@ -5,11 +5,17 @@
 // primitive variables, a half-step predictor, then a Riemann flux at each face.
 // Gravity is a kick applied to the state as it is read: the second half of the
 // last step's kick and the first half of this one, both from the current potential.
+//
+// Each cell then settles its own account: gas lost to a sink in reach, feedback
+// energy received, cooling, and gas turned into a star or a sink.
 
 @group(0) @binding(0) var<storage, read> params: Params;
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var dst: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(3) var<storage, read> phi: array<f32>;
+@group(0) @binding(4) var<storage, read_write> particles: array<Particle>;
+@group(0) @binding(5) var<storage, read_write> tally: Tally;
+@group(0) @binding(6) var<storage, read_write> trade: array<atomic<u32>>;
 
 struct Cell {
   w: vec4f,  // primitive state advanced half a step
@@ -150,6 +156,26 @@ fn riemannY(l: vec4f, r: vec4f, rough: bool) -> vec4f {
   return riemann(l.xzyw, r.xzyw, rough).xzyw;
 }
 
+// A number from 0 to 1 that differs from cell to cell, step to step and `salt` to `salt`.
+fn chance(k: u32, salt: u32) -> f32 {
+  var x = (k ^ bitcast<u32>(params.time)) * 747796405u + salt * 2891336453u + 1u;
+  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+  return f32((x >> 22u) ^ x) / 4294967296.0;
+}
+
+// Whether no cell within two of `c` is denser, so that a clump makes one sink and not several.
+fn peak(c: vec2i) -> bool {
+  let here = textureLoad(src, c, 0).x;
+  for (var j = -2; j <= 2; j++) {
+    for (var i = -2; i <= 2; i++) {
+      let other = textureLoad(src, inGrid(c + vec2i(i, j)), 0).x;
+      // Equal neighbours give way to the one that comes first.
+      if (other > here || (other == here && (j < 0 || (j == 0 && i < 0)))) { return false; }
+    }
+  }
+  return true;
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let c = vec2i(id.xy);
@@ -170,9 +196,90 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Last line of defence: no cell is left with less than the least density or
   // heat. A cell emptied that far starts again at rest, since what little
   // momentum it kept would otherwise be a huge speed and stall the clock.
-  let rho = max(u.x, RHO_FLOOR);
-  let mom = select(vec2f(0.0), u.yz, u.x >= RHO_FLOOR);
-  let moving = 0.5 * dot(mom, mom) / rho;
-  let heat = max(u.w - moving, P_FLOOR / (params.gamma - 1.0));
-  textureStore(dst, c, vec4f(rho, mom, moving + heat));
+  var rho = max(u.x, RHO_FLOOR);
+  var mom = select(vec2f(0.0), u.yz, u.x >= RHO_FLOOR);
+  var heat = max(u.w - 0.5 * dot(mom, mom) / rho, P_FLOOR / (params.gamma - 1.0));
+
+  let k = u32(c.y) * u32(params.nx) + u32(c.x);
+  let g = params.gamma;
+  let G = params.gravity / (4.0 * PI);
+  let area = 1.0 / (params.n * params.n);
+
+  // A cell in a sink's reach holds the sink's mass, negated, as a claim. Its gas
+  // falls in on the time an orbit round the sink and the gas gathered there
+  // takes, more slowly the hotter it is, as in Bondi accretion. The cell leaves
+  // what it gave for the sink to collect.
+  let claim = bitcast<f32>(atomicLoad(&trade[TRADE * k + 3u]));
+  let reach = REACH / params.n;
+  if (claim != 0.0) {
+    var given = vec3f(0.0);
+    // In two dimensions the orbital speed round a mass is the same at every distance.
+    let orbit = 2.0 * G * (-claim + rho * PI * reach * reach);
+    if (claim < 0.0) {
+      let sound = g * (g - 1.0) * heat / rho;
+      let share = 1.0 - exp(-params.dt * sqrt(orbit) / reach * pow(orbit / (orbit + sound), 1.5));
+      given = share * area * vec3f(rho, mom);
+      rho *= 1.0 - share;
+      mom *= 1.0 - share;
+      heat *= 1.0 - share;
+    }
+    atomicStore(&trade[TRADE * k + 3u], bitcast<u32>(given.x));
+    atomicStore(&trade[TRADE * k + 4u], bitcast<u32>(given.y));
+    atomicStore(&trade[TRADE * k + 5u], bitcast<u32>(given.z));
+  }
+
+  // Feedback energy left here by young stars. What came with a direction goes
+  // into motion that way; the rest is heat.
+  let energy = bitcast<f32>(atomicExchange(&trade[TRADE * k], 0u));
+  if (energy > 0.0) {
+    let push = vec2f(
+      bitcast<f32>(atomicExchange(&trade[TRADE * k + 1u], 0u)),
+      bitcast<f32>(atomicExchange(&trade[TRADE * k + 2u], 0u)),
+    );
+    // ponytail: energy that would take thin gas past HOT is dropped, not shared with neighbours.
+    let most = rho * HOT / (g - 1.0);
+    let along = min(min(length(push), energy), most);
+    if (along > 0.0) { mom += normalize(push) * sqrt(2.0 * rho * along); }
+    heat = min(heat + energy - along, max(heat, most));
+  }
+
+  // Cooling at a rate that goes as density squared times the square root of
+  // temperature, which has an exact answer over a step however long.
+  if (params.cooling > 0.0) {
+    let temp = (g - 1.0) * heat / rho;
+    if (temp > params.floorTemp) {
+      let root = max(sqrt(params.floorTemp), sqrt(temp) - 0.5 * params.cooling * rho * params.dt);
+      heat = rho * root * root / (g - 1.0);
+    }
+  }
+
+  // Dense gas that is flowing together turns into stars, a share each
+  // free-fall time and one star at a time by chance. Or it makes a sink, where
+  // it is the densest gas around, out of any sink's reach, and too cold to
+  // hold itself up: slower than an orbit round the gas within a sink's reach.
+  let converging = right.w.y - left.w.y + up.w.z - down.w.z < 0.0;
+  if (params.forming > 0.0 && rho > params.dense && converging) {
+    var made = 0.0;
+    if (params.forming == 1.0) {
+      let mass = min(params.starMass, 0.5 * rho * area);
+      if (chance(k, 0u) < params.efficiency * params.dt * sqrt(G * rho) * rho * area / mass) { made = mass; }
+    } else if (claim == 0.0 && g * (g - 1.0) * heat / rho < 2.0 * G * rho * PI * reach * reach && peak(c)) {
+      made = 0.5 * rho * area;
+    }
+    if (made > 0.0) {
+      let s = atomicAdd(&tally.born, 1u);
+      if (f32(s) >= params.bornLimit || params.count + f32(s) >= params.limit) {
+        atomicSub(&tally.born, 1u); // no room
+      } else {
+        let at = (vec2f(c) + vec2f(chance(k, 1u), chance(k, 2u))) / params.n;
+        particles[POOL - 1u - s] = Particle(at, mom / rho, made, select(0.0, 2.0, params.forming == 2.0), made, 0.0);
+        let kept = 1.0 - made / (rho * area);
+        rho *= kept;
+        mom *= kept;
+        heat *= kept;
+      }
+    }
+  }
+
+  textureStore(dst, c, vec4f(rho, mom, 0.5 * dot(mom, mom) / rho + heat));
 }

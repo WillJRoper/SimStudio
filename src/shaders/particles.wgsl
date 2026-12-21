@@ -1,18 +1,12 @@
-// Particles (stars, dark matter): move them, and spread their mass onto the grid.
-
-struct Particle {
-  pos: vec2f,
-  vel: vec2f,
-  mass: f32, // zero marks an unused slot
-  kind: f32, // 0 star, 1 dark matter
-  pad: vec2f,
-};
+// Particles (stars, dark matter, sinks): move them, spread their mass onto the grid,
+// and trade with the gas: feedback energy out, and for sinks, gas in.
 
 @group(0) @binding(0) var<storage, read> params: Params;
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
 @group(0) @binding(2) var<storage, read> phi: array<f32>;
 @group(0) @binding(3) var<storage, read_write> deposit: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> maxSpeed: atomic<u32>;
+@group(0) @binding(5) var<storage, read_write> trade: array<atomic<u32>>;
 
 fn cellIndex(c: vec2i) -> u32 {
   let n = vec2i(i32(params.nx), i32(params.ny));
@@ -29,15 +23,16 @@ fn gradAt(c: vec2i) -> vec2f {
   );
 }
 
-fn live(i: u32) -> bool {
-  return f32(i) < params.count && particles[i].mass > 0.0;
+// Whether the particle a thread has been given is one in use.
+fn live(id: u32) -> bool {
+  return f32(id) < params.count + params.born && particles[slot(id)].mass > 0.0;
 }
 
 // Feed the fastest particle into the Courant condition.
 @compute @workgroup_size(64)
 fn speed(@builtin(global_invocation_id) id: vec3u) {
   if (!live(id.x)) { return; }
-  let v = abs(particles[id.x].vel);
+  let v = abs(particles[slot(id.x)].vel);
   atomicMax(&maxSpeed, bitcast<u32>(max(v.x, v.y)));
 }
 
@@ -46,7 +41,26 @@ fn speed(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id: vec3u) {
   if (!live(id.x)) { return; }
-  var p = particles[id.x];
+  var p = particles[slot(id.x)];
+
+  if (p.kind == 2.0) {
+    // A sink collects what the gas in its reach gave up this step.
+    let home = vec2i(floor(p.pos * params.n));
+    var got = vec3f(0.0);
+    for (var j = -REACH_CELLS; j <= REACH_CELLS; j++) {
+      for (var i = -REACH_CELLS; i <= REACH_CELLS; i++) {
+        let k = TRADE * cellIndex(home + vec2i(i, j)) + 3u;
+        // Taking it empties the cell, so two sinks that overlap never both get it.
+        let mass = bitcast<f32>(atomicExchange(&trade[k], 0u));
+        if (mass > 0.0) {
+          got += vec3f(mass, bitcast<f32>(atomicLoad(&trade[k + 1u])), bitcast<f32>(atomicLoad(&trade[k + 2u])));
+        }
+      }
+    }
+    p.vel = (p.mass * p.vel + got.yz) / (p.mass + got.x);
+    p.mass += got.x;
+    p.fresh += got.x;
+  }
 
   if (params.gravity > 0.0) {
     // Interpolate between the four nearest cell centres, with the same weights as the deposit.
@@ -68,7 +82,7 @@ fn advance(@builtin(global_invocation_id) id: vec3u) {
   } else if (any(p.pos < vec2f(0.0)) || any(p.pos >= box)) {
     p.mass = 0.0; // gone through an open edge
   }
-  particles[id.x] = p;
+  particles[slot(id.x)] = p;
 }
 
 // Add to a cell from many particles at once. Atomics are integers, so the float is swapped in by bit pattern.
@@ -85,7 +99,7 @@ fn add(c: vec2i, value: f32) {
 @compute @workgroup_size(64)
 fn spread(@builtin(global_invocation_id) id: vec3u) {
   if (!live(id.x)) { return; }
-  let p = particles[id.x];
+  let p = particles[slot(id.x)];
   let g = p.pos * params.n - 0.5;
   let c = vec2i(floor(g));
   let f = g - floor(g);
@@ -94,4 +108,55 @@ fn spread(@builtin(global_invocation_id) id: vec3u) {
   add(c + vec2i(1, 0), density * f.x * (1.0 - f.y));
   add(c + vec2i(0, 1), density * (1.0 - f.x) * f.y);
   add(c + vec2i(1, 1), density * f.x * f.y);
+}
+
+// Add to one value of a cell's trade, as `add` does for the deposit.
+fn hand(k: u32, value: f32) {
+  if (value == 0.0) { return; }
+  loop {
+    let old = atomicLoad(&trade[k]);
+    let swapped = atomicCompareExchangeWeak(&trade[k], old, bitcast<u32>(bitcast<f32>(old) + value));
+    if (swapped.exchanged) { break; }
+  }
+}
+
+// What particles give the gas for its next step: young stars their feedback
+// energy, and sinks a claim on the cells in their reach.
+@compute @workgroup_size(64)
+fn give(@builtin(global_invocation_id) id: vec3u) {
+  if (!live(id.x)) { return; }
+  let p = particles[slot(id.x)];
+  let home = vec2i(floor(p.pos * params.n));
+
+  if (p.fresh > 0.0) {
+    // A steady share each step, and the last of it in one go.
+    let burnt = select(p.fresh * min(1.0, params.dt / BURN), p.fresh, p.fresh < 1e-3 * p.mass);
+    particles[slot(id.x)].fresh = p.fresh - burnt;
+    // As an energy density in the cells it goes to.
+    let energy = burnt * params.feedback * params.n * params.n;
+    if (params.kick > 0.0) {
+      // A quarter to each neighbour, pointing away.
+      for (var side = 0; side < 4; side++) {
+        let way = vec2i((1 - side % 2) * (1 - side), (side % 2) * (2 - side));
+        let k = TRADE * cellIndex(home + way);
+        hand(k, 0.25 * PUSH * energy);
+        hand(k + 1u, 0.25 * PUSH * energy * f32(way.x));
+        hand(k + 2u, 0.25 * PUSH * energy * f32(way.y));
+      }
+    } else {
+      hand(TRADE * cellIndex(home), energy);
+    }
+  }
+
+  if (p.kind == 2.0) {
+    let n = vec2i(i32(params.nx), i32(params.ny));
+    for (var j = -REACH_CELLS; j <= REACH_CELLS; j++) {
+      for (var i = -REACH_CELLS; i <= REACH_CELLS; i++) {
+        let c = home + vec2i(i, j);
+        if (length(vec2f(c) + 0.5 - p.pos * params.n) > REACH) { continue; }
+        if (params.open > 0.0 && (any(c < vec2i(0)) || any(c >= n))) { continue; }
+        atomicStore(&trade[TRADE * cellIndex(c) + 3u], bitcast<u32>(-p.mass));
+      }
+    }
+  }
 }

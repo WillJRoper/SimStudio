@@ -14,7 +14,55 @@ struct Params {
   nx: f32,          // grid cells across
   ny: f32,          // grid cells down
   open: f32,        // 1 for open edges, 0 for a periodic box
+  born: f32,        // particles the gas has made; kept up by the clock pass
+  limit: f32,       // most particles there may be
+  bornLimit: f32,   // most the gas may have made before the page next looks
+  cooling: f32,     // cooling rate; zero switches cooling off
+  floorTemp: f32,   // temperature at which cooling stops
+  forming: f32,     // what dense gas turns into: 0 nothing, 1 stars, 2 sinks
+  dense: f32,       // density above which it does
+  efficiency: f32,  // share of that gas turned into stars each free-fall time
+  starMass: f32,    // mass of a new star
+  feedback: f32,    // energy given back per unit mass of new star; zero switches it off
+  kick: f32,        // 1 to give it back as an outward push rather than as heat
 };
+
+struct Particle {
+  pos: vec2f,
+  vel: vec2f,
+  mass: f32,  // zero marks an unused slot
+  kind: f32,  // 0 star, 1 dark matter, 2 sink
+  fresh: f32, // mass whose feedback energy is still to be given out
+  pad: f32,
+};
+
+// Counters shared between passes.
+struct Tally {
+  speed: atomic<u32>, // fastest signal speed this step, as the bits of a float
+  born: atomic<u32>,  // particles the gas has made
+};
+
+const PI = 3.14159265;
+// How far a sink reaches for gas, in cells, and the half-width of the square of cells that covers it.
+const REACH = 2.5;
+const REACH_CELLS = 3;
+// Values per cell in the trade buffer, where particles and gas hand things to each other:
+// feedback energy and its push (x, y), then a sink's claim or the mass and momentum (x, y) it is given.
+const TRADE = 6u;
+// Time over which a new star gives out its feedback energy.
+const BURN = 0.05;
+// Share of feedback energy that ends up as motion when it is given as a push;
+// the rest is taken to be radiated away at once, as it is behind a real blast wave.
+const PUSH = 0.1;
+// Feedback heats or pushes gas no further than this temperature, or the time step would collapse.
+const HOT = 20.0;
+
+// Painted particles fill the pool from the bottom; those the gas makes fill it from the top.
+fn slot(i: u32) -> u32 {
+  let painted = u32(params.count);
+  if (i < painted) { return i; }
+  return POOL - 1u - (i - painted);
+}
 
 const RHO_FLOOR = 1e-6;
 const P_FLOOR = 1e-8;

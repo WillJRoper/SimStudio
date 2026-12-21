@@ -1,14 +1,6 @@
 // Bin the particles onto a grid so they can be drawn as maps.
 // Each cell holds, for stars then dark matter: surface density, and density times speed.
 
-struct Particle {
-  pos: vec2f,
-  vel: vec2f,
-  mass: f32, // zero marks an unused slot
-  kind: f32, // 0 star, 1 dark matter
-  pad: vec2f,
-};
-
 const FINER = 2;
 
 @group(0) @binding(0) var<storage, read> params: Params;
@@ -39,8 +31,8 @@ fn bump(d: f32) -> vec3f {
 
 @compute @workgroup_size(64)
 fn bin(@builtin(global_invocation_id) id: vec3u) {
-  if (f32(id.x) >= params.count) { return; }
-  let p = particles[id.x];
+  if (f32(id.x) >= params.count + params.born) { return; }
+  let p = particles[slot(id.x)];
   if (p.mass <= 0.0) { return; }
 
   // The map is FINER times finer than the gas grid, so stars look sharper than the gas they sit in.
@@ -52,7 +44,8 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
   let wy = bump(g.y - f32(c.y) - 0.5);
   let density = p.mass * perUnit * perUnit;
   let speed = length(p.vel);
-  let slot = 2u * u32(clamp(p.kind, 0.0, 1.0));
+  // Sinks are drawn with the stars.
+  let first = select(0u, 2u, p.kind == 1.0);
   for (var j = 0; j < 3; j++) {
     for (var i = 0; i < 3; i++) {
       var w = c + vec2i(i - 1, j - 1);
@@ -61,7 +54,7 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
       } else {
         w = (w % n + n) % n;
       }
-      let k = 4u * u32(w.y * n.x + w.x) + slot;
+      let k = 4u * u32(w.y * n.x + w.x) + first;
       add(k, density * wx[i] * wy[j]);
       add(k + 1u, density * wx[i] * wy[j] * speed);
     }

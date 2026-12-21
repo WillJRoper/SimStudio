@@ -3,7 +3,7 @@
  * Open the app with `?check` on the address to run them.
  */
 import type { Gpu } from "../gpu";
-import { GasSim } from "./gas";
+import { GasSim, PLAIN, type Physics } from "./gas";
 import { sampleAt } from "./riemann";
 import { PARTICLE_FLOATS } from "./gravity";
 import { disc, sample, SCENES, type Scene } from "./scenes";
@@ -144,6 +144,41 @@ async function energyDrift(sim: GasSim): Promise<CheckResult> {
   return result("star collapse: energy change over kinetic energy gained", Math.abs(after.total - before.total) / after.kinetic, 0.05);
 }
 
+/**
+ * Change in the mass of gas and particles together while a cloud collapses,
+ * cools, and turns into stars or sinks that heat it. Fails if nothing formed.
+ */
+async function starFormation(sim: GasSim, forming: Physics["forming"]): Promise<CheckResult> {
+  const scene: Scene = {
+    ...SCENES[0],
+    gravity: 1,
+    at: (x, y) => {
+      const rho = 1 + 30 * Math.exp(-((x - 0.5) ** 2 + (y - 0.5) ** 2) / (2 * 0.04 ** 2));
+      return [rho, 0, 0, 0.02 * rho];
+    },
+  };
+  const mass = async () => {
+    const gas = await sim.readState();
+    const particles = await sim.readParticles();
+    let sum = 0;
+    for (let k = 0; k < gas.length; k += 4) sum += gas[k] / (N * N);
+    for (let k = 4; k < particles.length; k += PARTICLE_FLOATS) sum += particles[k];
+    return { sum, formed: particles.length / PARTICLE_FLOATS };
+  };
+  sim.setState(sample(scene, N, N, N));
+  sim.setPhysics({ ...PLAIN, gravity: true, cooling: true, forming, efficiency: 0.5, feedback: "heat" });
+  const before = await mass();
+  sim.runUntil(0.25);
+  for (let i = 0; i < 12; i++) {
+    sim.step(100);
+    // Looking is what lets the gas go on making particles.
+    await sim.readClock();
+  }
+  const after = await mass();
+  const change = after.formed > 0 ? Math.abs(after.sum - before.sum) / before.sum : 1;
+  return result(`star formation: relative mass change with ${after.formed} ${forming} formed`, change, 1e-4);
+}
+
 /** Run every check on a square box of its own. */
 export async function runChecks(gpu: Gpu): Promise<CheckResult[]> {
   const sim = new GasSim(gpu, N, N, N);
@@ -154,6 +189,8 @@ export async function runChecks(gpu: Gpu): Promise<CheckResult[]> {
     await poisson(sim),
     await isolated(sim),
     await energyDrift(sim),
+    await starFormation(sim, "stars"),
+    await starFormation(sim, "sinks"),
   ];
   sim.destroy();
   return results;

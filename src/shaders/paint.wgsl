@@ -9,14 +9,6 @@ struct Brush {
   temperature: f32, // pressure over density of painted gas
 };
 
-struct Particle {
-  pos: vec2f,
-  vel: vec2f,
-  mass: f32, // zero marks an unused slot
-  kind: f32,
-  pad: vec2f,
-};
-
 @group(0) @binding(0) var<storage, read> params: Params;
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var dst: texture_storage_2d<rgba32float, write>;
@@ -75,6 +67,7 @@ fn gas(@builtin(global_invocation_id) id: vec3u) {
 
 @compute @workgroup_size(64)
 fn erase(@builtin(global_invocation_id) id: vec3u) {
-  if (f32(id.x) >= params.count) { return; }
-  if (reach(particles[id.x].pos) < 0.75 * brush.radius) { particles[id.x].mass = 0.0; }
+  if (f32(id.x) >= params.count + params.born) { return; }
+  let i = slot(id.x);
+  if (reach(particles[i].pos) < 0.75 * brush.radius) { particles[i].mass = 0.0; }
 }

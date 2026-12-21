@@ -1,14 +1,27 @@
 import type { Gpu } from "../gpu";
-import common from "../shaders/gas_common.wgsl?raw";
+import commonShader from "../shaders/gas_common.wgsl?raw";
 import sourceShader from "../shaders/gravity_source.wgsl?raw";
 import momentShader from "../shaders/moments.wgsl?raw";
 import multigridShader from "../shaders/multigrid.wgsl?raw";
 import particleShader from "../shaders/particles.wgsl?raw";
 
-/** Floats per particle: x, y, vx, vy, mass, kind (0 star, 1 dark matter), two unused. */
+/** Floats per particle: x, y, vx, vy, mass, kind (0 star, 1 dark matter, 2 sink), mass yet to give feedback, one unused. */
 export const PARTICLE_FLOATS = 8;
-/** Particles there is memory for. How many may be used is up to `GasSim.limit`. */
+/** Most particles there may be. How many may be used is up to `GasSim.limit`. */
 export const MAX_PARTICLES = 1048576;
+/** Most particles the gas may make between two looks from the page, which then makes room for as many again. */
+export const BORN_ROOM = 4096;
+/**
+ * Slots in the particle buffer. Painted particles fill it from the bottom and
+ * those the gas makes from the top; the spare room keeps the two apart when the
+ * page paints before it has heard of the newest stars.
+ */
+export const POOL = MAX_PARTICLES + BORN_ROOM;
+/** Values per cell in the trade buffer; see `TRADE` in the shaders. */
+const TRADE = 6;
+
+/** Shader code every simulation pass starts with. */
+export const common = `const POOL = ${POOL}u;\n${commonShader}`;
 
 /** Multigrid levels; each grid side must divide by 2^(LEVELS - 1) and stay even. */
 const LEVELS = 5;
@@ -26,8 +39,14 @@ export class Gravity {
   /** Potential at cell centres, row by row. */
   readonly phi: GPUBuffer;
   readonly particles: GPUBuffer;
-  /** Particles in use. */
+  /** Where particles and gas hand each other feedback energy and accreted gas. */
+  readonly trade: GPUBuffer;
+  /** Painted particles: the slots in use at the bottom of the buffer. */
   count = 0;
+  /** Particles the gas has made, at the top of the buffer, as last heard from the GPU. */
+  born = 0;
+  /** Whether the gas may be making more. */
+  forming = false;
 
   private device: GPUDevice;
   private buffers: GPUBuffer[] = [];
@@ -49,7 +68,8 @@ export class Gravity {
     };
     const readable = GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
 
-    this.particles = storage(MAX_PARTICLES * PARTICLE_FLOATS * 4, readable);
+    this.particles = storage(POOL * PARTICLE_FLOATS * 4, readable);
+    this.trade = storage(nx * ny * TRADE * 4);
     const deposit = storage(nx * ny * 4);
 
     // One potential and one source per multigrid level.
@@ -71,12 +91,12 @@ export class Gravity {
       });
 
     const particleLayout = device.createBindGroupLayout({
-      entries: [ro, rw, ro, rw, rw].map((buffer, binding) => ({ binding, visibility: C, buffer })),
+      entries: [ro, rw, ro, rw, rw, rw].map((buffer, binding) => ({ binding, visibility: C, buffer })),
     });
-    for (const entry of ["speed", "advance", "spread"]) this.pipelines[entry] = pipeline(particleLayout, common + particleShader, entry);
+    for (const entry of ["speed", "advance", "spread", "give"]) this.pipelines[entry] = pipeline(particleLayout, common + particleShader, entry);
     this.particleGroup = device.createBindGroup({
       layout: particleLayout,
-      entries: [params, this.particles, this.phi, deposit, maxSpeed].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      entries: [params, this.particles, this.phi, deposit, maxSpeed, this.trade].map((buffer, binding) => ({ binding, resource: { buffer } })),
     });
 
     const sourceLayout = device.createBindGroupLayout({
@@ -148,6 +168,7 @@ export class Gravity {
    */
   reset(data: Float32Array<ArrayBuffer>, open: boolean) {
     this.count = data.length / PARTICLE_FLOATS;
+    this.born = 0;
     if (this.count > MAX_PARTICLES) throw new Error(`At most ${MAX_PARTICLES} particles.`);
     this.open = open;
     // See `edges` in the multigrid shader.
@@ -162,8 +183,13 @@ export class Gravity {
     pass.dispatchWorkgroups(x, y);
   }
 
+  /** Slots a pass over the particles must cover: those in use, and any the gas may have filled since. */
+  get slots(): number {
+    return this.count + this.born + (this.forming ? BORN_ROOM : 0);
+  }
+
   private overParticles(pass: GPUComputePassEncoder, entry: string) {
-    if (this.count > 0) this.run(pass, entry, this.particleGroup, Math.ceil(this.count / 64));
+    if (this.slots > 0) this.run(pass, entry, this.particleGroup, Math.ceil(this.slots / 64));
   }
 
   /** Feed particle speeds into the time step limit. */
@@ -171,7 +197,12 @@ export class Gravity {
     this.overParticles(pass, "speed");
   }
 
-  /** Kick and drift the particles through the current potential. */
+  /** Leave feedback energy and sinks' claims for the gas to find on its next step. */
+  encodeGive(pass: GPUComputePassEncoder) {
+    this.overParticles(pass, "give");
+  }
+
+  /** Sinks collect what the gas gave them; then kick and drift the particles through the current potential. */
   encodeMove(pass: GPUComputePassEncoder) {
     this.overParticles(pass, "advance");
   }

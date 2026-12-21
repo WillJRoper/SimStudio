@@ -2,9 +2,9 @@ import { lut } from "./colourmaps";
 import type { Gpu } from "./gpu";
 import { COMPONENTS, PROPERTIES, type Layers } from "./layers";
 import fieldShader from "./shaders/field.wgsl?raw";
-import common from "./shaders/gas_common.wgsl?raw";
 import mapShader from "./shaders/maps.wgsl?raw";
 import type { GasSim } from "./sim/gas";
+import { common } from "./sim/gravity";
 import type { Box, View } from "./view";
 
 /** Must match FINER in the map and field shaders. */
@@ -135,9 +135,9 @@ export class FieldRenderer {
       pass.setBindGroup(0, this.mapGroup!);
       pass.setPipeline(this.mapPipelines.clear);
       pass.dispatchWorkgroups(Math.ceil(this.mapCells / 64));
-      if (sim.gravity.count > 0) {
+      if (sim.gravity.slots > 0) {
         pass.setPipeline(this.mapPipelines.bin);
-        pass.dispatchWorkgroups(Math.ceil(sim.gravity.count / 64));
+        pass.dispatchWorkgroups(Math.ceil(sim.gravity.slots / 64));
       }
       pass.end();
     }
