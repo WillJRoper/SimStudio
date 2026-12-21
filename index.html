@@ -23,10 +23,13 @@
     <main>
       <aside class="tools">
         <div id="tool-grid" class="tool-grid" role="radiogroup" aria-label="Tools"></div>
+        <div id="materials" class="materials" role="radiogroup" aria-label="Material to paint with"></div>
+        <div id="options" class="options"></div>
       </aside>
 
       <div class="stage">
         <canvas id="canvas"></canvas>
+        <div id="brush" class="brush" hidden></div>
         <div id="layers" class="panel layers" hidden></div>
         <div id="colourbar" class="panel colourbar"></div>
         <div id="message" class="panel message" hidden></div>
@@ -38,12 +41,21 @@
       <button id="step" class="word-button">step</button>
       <button id="speed" class="word-button" aria-label="Change playback speed"></button>
       <span id="status-time" class="ink"></span>
+      <span id="status-note" class="ink" role="status"></span>
       <span id="status-xy"></span>
       <span id="status-zoom"></span>
       <span class="spacer"></span>
       <span id="status-grid"></span>
       <span id="status-fps"></span>
     </footer>
+
+    <dialog id="ask" class="dialog">
+      <p id="ask-text"></p>
+      <form method="dialog">
+        <button id="ask-yes" value="yes" class="word-button primary"></button>
+        <button id="ask-no" value="no" class="word-button"></button>
+      </form>
+    </dialog>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

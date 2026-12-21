@@ -9,12 +9,20 @@ import { COMPONENTS, defaultRange, PRESETS, PROPERTIES, startingLayers, type Com
 import { FieldRenderer } from "./render";
 import { runChecks } from "./sim/check";
 import { GasSim } from "./sim/gas";
-import { PARTICLE_FLOATS } from "./sim/gravity";
+import { MAX_PARTICLES, PARTICLE_FLOATS } from "./sim/gravity";
 import { sample, SCENES } from "./sim/scenes";
+import { fillGas, fillParticles, flood, MATERIALS, PARTICLE_MASS, scatter, stamp, STAMPS, type Material, type Stamp } from "./tools";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
 
 /** Phone-sized windows get the phone layout (see style.css) and a lighter simulation. */
 const PHONE = Math.min(innerWidth, innerHeight) <= 640;
+
+// Most particles painting may reach before asking whether to go further.
+// Measured on an Apple laptop GPU at 512 cells: 120 fps to 100,000, about 100
+// at 250,000, 86 at 500,000, and 17 at a million once they clump.
+let particleLimit = PHONE ? 65536 : 262144;
+/** Set once the user has said no to more particles, so they are not asked on every stroke. */
+let limitKept = false;
 
 /** Grid cells along the longer side of the box. */
 const CELLS = PHONE ? 256 : 512;
@@ -65,28 +73,26 @@ $("logo").innerHTML = logoSvg
 
 // --- Tools -----------------------------------------------------------------
 
-// ponytail: tools can be selected but do nothing until the painting stage.
-let activeTool = 1;
+/** Tools that work so far; the rest arrive with the editing stage. */
+const WORKING = ["Pencil", "Spray", "Bucket", "Eraser", "Eyedropper", "Stamp"];
+let activeTool = icons.findIndex((icon) => icon.name === "Spray");
+const tool = () => icons[activeTool].name;
 const toolGrid = $("tool-grid");
 
 icons.forEach((icon, i) => {
   const button = document.createElement("button");
   button.className = "tool";
   button.setAttribute("role", "radio");
-  button.title = `${icon.name}: ${icon.does}`;
+  button.disabled = !WORKING.includes(icon.name);
+  button.title = `${icon.name}: ${icon.does}${button.disabled ? " (not built yet)" : ""}`;
   button.setAttribute("aria-label", button.title);
   button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon.path}"/></svg>`;
   button.onclick = () => {
     activeTool = i;
-    showActiveTool();
+    showPainting();
   };
   toolGrid.append(button);
 });
-
-function showActiveTool() {
-  [...toolGrid.children].forEach((b, i) => b.setAttribute("aria-checked", String(i === activeTool)));
-}
-showActiveTool();
 
 // --- What is shown ---------------------------------------------------------
 
@@ -234,6 +240,7 @@ function showLayerState() {
   $("colourbar").innerHTML = bars.join("");
   $("colourbar").hidden = !showColourbar || bars.length === 0;
   $("toggle-colourbar").textContent = `${showColourbar ? "[x]" : "[ ]"} colourbar`;
+  showPainting();
   $("layers").hidden = !showLayers;
   $("toggle-layers").textContent = `${showLayers ? "[x]" : "[ ]"} layers`;
 }
@@ -264,11 +271,14 @@ function loadScene() {
       present.add(start.particles![k + 5] === 1 ? "dark matter" : "stars");
     }
     // A tenth of one typical particle per grid cell.
-    faint = count ? (0.1 * mass * grid.cells ** 2) / count : 1;
+    faint = 0.1 * (count ? mass / count : PARTICLE_MASS) * grid.cells ** 2;
     // Twice as fast as the particles start out, or as their own gravity can make them.
-    fast = count ? 2 * Math.sqrt(motion / mass + (scene().gravity ?? 0) * mass) || 1 : 1;
-    $("status-grid").textContent = `${grid.nx} × ${grid.ny}${count ? `  ${count} particles` : ""}`;
+    fast = count ? 2 * Math.sqrt(motion / mass + (scene().gravity ?? 0) * mass) || 2 : 2;
+    showCount();
+    sim.limit = particleLimit;
+    limitKept = false;
     moved = false;
+    stroke = null;
     view = fit(canvas.clientWidth, canvas.clientHeight, box);
   }
   // Show all a scene has to offer when it has more than gas.
@@ -327,6 +337,8 @@ $("scene").onclick = () => {
 
 const SPEEDS = [1, 2, 4];
 const STEPS_PER_FRAME = 2;
+// One solver step is too short to see, so the step button takes about a tenth of a second of play.
+const STEPS_PER_PRESS = 24;
 let playing = false;
 let speed = 1;
 
@@ -347,7 +359,7 @@ $("play").onclick = () => {
 $("step").onclick = () => {
   playing = false;
   applyPlayback();
-  sim?.step(1);
+  if (!busy) sim?.step(STEPS_PER_PRESS * speed);
   sim?.readClock().then(showTime);
 };
 
@@ -356,7 +368,6 @@ $("speed").onclick = () => {
   applyPlayback();
 };
 
-showLayerState();
 applyPlayback();
 
 // --- Viewer ----------------------------------------------------------------
@@ -420,12 +431,19 @@ canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, local(e));
   dragging = e.pointerType === "touch" ? pointers.size === 2 : e.button === 1 || (e.button === 0 && spaceHeld);
+  // One finger, or the main button, paints. A second finger turns the stroke into a pan.
+  hover = local(e);
+  if (e.pointerType === "touch" ? pointers.size === 1 : e.button === 0 && !spaceHeld) beginStroke(hover);
+  else stroke = null;
 });
 
 canvas.addEventListener("pointermove", (e) => {
   const now = local(e);
   const [wx, wy] = screenToWorld(view, now[0], now[1], canvas.clientWidth, canvas.clientHeight, box);
   $("status-xy").textContent = `x ${wx.toFixed(3)}  y ${wy.toFixed(3)}`;
+
+  hover = now;
+  if (stroke) stroke.at = now;
 
   const before = pointers.get(e.pointerId);
   if (!before) return;
@@ -446,11 +464,335 @@ canvas.addEventListener("pointermove", (e) => {
 });
 
 const release = (e: PointerEvent) => {
+  if (stroke) endStroke();
+  if (e.pointerType !== "mouse") hover = null;
   pointers.delete(e.pointerId);
   if (pointers.size < 2) dragging = false;
 };
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
+canvas.addEventListener("pointerleave", () => (hover = null));
+
+// --- Painting --------------------------------------------------------------
+
+type Point = [number, number];
+
+let material: Material = "gas";
+// The starting temperature is cool enough that painted gas neither bursts apart nor drops straight in.
+const options = { size: 8, density: 3, temperature: 0.05, stamp: "disc galaxy" as Stamp };
+// Gas and particles are worth painting at very different densities, so each
+// material remembers its own and `options.density` follows the one in hand.
+const densities: Record<Material, number> = { gas: 3, stars: 100, "dark matter": 100 };
+const STAMP_MATERIAL: Record<Stamp, Material> = { "gas cloud": "gas", "star cluster": "stars", "disc galaxy": "stars", "dark halo": "dark matter" };
+const painted = (): Material => (tool() === "Stamp" ? STAMP_MATERIAL[options.stamp] : material);
+
+/** A press on the canvas in progress, for the tools that work by dragging. */
+let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null } | null = null;
+/** Where the pointer is over the canvas, in CSS pixels. */
+let hover: Point | null = null;
+/** Set while the simulation is being read back, when nothing may step or paint it. */
+let busy = false;
+
+const world = (p: Point) => screenToWorld(view, p[0], p[1], canvas.clientWidth, canvas.clientHeight, box);
+const cell = () => 1 / sim!.cellsPerUnit;
+const gasPainted = () => painted() === "gas";
+
+// Sliders run on a log scale between their ends.
+const SLIDERS = [
+  { key: "size", label: "size", min: 1, max: 64, tools: ["Spray", "Eraser"] },
+  { key: "density", label: "density", min: 0.01, max: 300, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
+  { key: "temperature", label: "temperature", min: 0.01, max: 10, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
+] as const;
+const short = (value: number) => (value < 10 ? String(Number(value.toPrecision(2))) : String(Math.round(value)));
+const optionRows: { show(): void }[] = [];
+{
+  const swatches = $("materials");
+  for (const name of [...MATERIALS, "black hole"]) {
+    const swatch = document.createElement("button");
+    swatch.className = "swatch";
+    swatch.setAttribute("role", "radio");
+    swatch.disabled = name === "black hole";
+    swatch.title = swatch.disabled ? "black hole (not built yet)" : name;
+    swatch.setAttribute("aria-label", swatch.title);
+    swatch.onclick = () => {
+      material = name as Material;
+      showPainting();
+    };
+    swatches.append(swatch);
+  }
+  const caption = document.createElement("span");
+  caption.className = "caption";
+  swatches.append(caption);
+
+  const panel = $("options");
+  const stampRow = document.createElement("label");
+  stampRow.className = "option";
+  stampRow.innerHTML = "<span>stamp</span>";
+  const stampSelect = document.createElement("select");
+  for (const name of STAMPS) stampSelect.add(new Option(name));
+  stampSelect.onchange = () => {
+    options.stamp = stampSelect.value as Stamp;
+    showPainting();
+  };
+  stampRow.append(stampSelect);
+  panel.append(stampRow);
+  optionRows.push({
+    show() {
+      stampRow.hidden = tool() !== "Stamp";
+      stampSelect.value = options.stamp;
+    },
+  });
+
+  for (const slider of SLIDERS) {
+    const row = document.createElement("label");
+    row.className = "option";
+    const text = document.createElement("span");
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = "0";
+    input.max = "1";
+    input.step = "0.005";
+    const span = Math.log(slider.max / slider.min);
+    input.oninput = () => {
+      options[slider.key] = slider.min * Math.exp(Number(input.value) * span);
+      if (slider.key === "density") densities[painted()] = options.density;
+      showPainting();
+    };
+    row.append(text, input);
+    panel.append(row);
+    optionRows.push({
+      show() {
+        const used = (slider.tools as readonly string[]).includes(tool());
+        // Particles have a fixed mass and no temperature, so those settings are only for gas.
+        const forGas = slider.key === "temperature" || (slider.key === "density" && tool() === "Pencil");
+        row.hidden = !used || (forGas && !gasPainted());
+        text.textContent = `${slider.label} ${short(options[slider.key])}`;
+        input.value = String(Math.log(options[slider.key] / slider.min) / span);
+      },
+    });
+  }
+}
+
+/** Bring the tool column in step with the tool, material and options. */
+function showPainting() {
+  options.density = densities[painted()];
+  [...toolGrid.children].forEach((b, i) => b.setAttribute("aria-checked", String(i === activeTool)));
+  const usesMaterial = ["Pencil", "Spray", "Bucket"].includes(tool());
+  const swatches = $("materials");
+  swatches.classList.toggle("off", !usesMaterial);
+  [...swatches.querySelectorAll<HTMLElement>(".swatch")].forEach((swatch, i) => {
+    swatch.setAttribute("aria-checked", String(MATERIALS[i] === material));
+    // A material's swatch is the colour map it is drawn with.
+    if (MATERIALS[i]) swatch.style.background = cssGradient(layers[MATERIALS[i]].map);
+  });
+  swatches.querySelector(".caption")!.textContent = usesMaterial ? material : "";
+  optionRows.forEach((row) => row.show());
+  canvas.classList.toggle("paint", WORKING.includes(tool()));
+}
+
+let noteTimer = 0;
+/** A passing remark in the status bar. */
+function note(text: string) {
+  $("status-note").textContent = text;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => ($("status-note").textContent = ""), 4000);
+}
+
+function showCount() {
+  const count = sim!.gravity.count;
+  $("status-grid").textContent = `${sim!.nx} × ${sim!.ny}${count ? `  ${count} particles` : ""}`;
+}
+
+/** Put a yes-or-no question to the user in a dialog over the canvas. */
+function ask(text: string, yes: string, no: string): Promise<boolean> {
+  const dialog = $<HTMLDialogElement>("ask");
+  $("ask-text").textContent = text;
+  $("ask-yes").textContent = yes;
+  $("ask-no").textContent = no;
+  dialog.returnValue = "no";
+  dialog.showModal();
+  return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue === "yes"), { once: true }));
+}
+
+/** Make sure a component that has just been painted can be seen. */
+function reveal(component: Component) {
+  present.add(component);
+  if (layers[component].visible) return;
+  layers[component].visible = true;
+  resetRange(component);
+  presetIndex = -1;
+  showLayerState();
+}
+
+/** Add painted particles, given as scene rows, to the simulation. */
+async function put(rows: number[][]) {
+  // In a periodic box a stroke over the edge comes back round; in an open one it is lost.
+  const placed = box.open
+    ? rows.filter(([x, y]) => x >= 0 && y >= 0 && x < box.lx && y < box.ly)
+    : rows.map(([x, y, ...rest]) => [((x % box.lx) + box.lx) % box.lx, ((y % box.ly) + box.ly) % box.ly, ...rest]);
+  if (placed.length === 0) return;
+  if (placed.length > sim!.room) {
+    // Erased and escaped particles still hold their places: close the gaps first.
+    const wasBusy = busy;
+    busy = true;
+    await sim!.compact();
+    // Still full: going further is the user's call, since more particles run slower.
+    if (placed.length > sim!.room && particleLimit < MAX_PARTICLES && !limitKept) {
+      stroke = null;
+      const more = Math.min(MAX_PARTICLES, 2 * particleLimit);
+      const raise = await ask(
+        `The limit of ${particleLimit.toLocaleString()} particles has been reached.\n\nRaise it to ${more.toLocaleString()}? More particles make the simulation run slower.`,
+        "raise limit",
+        "keep limit",
+      );
+      if (raise) sim!.limit = particleLimit = more;
+      else limitKept = true;
+    }
+    busy = wasBusy;
+    if (placed.length > sim!.room) note("no room for more particles");
+  }
+  const data = new Float32Array(placed.length * PARTICLE_FLOATS);
+  placed.forEach((row, i) => data.set(row, i * PARTICLE_FLOATS));
+  sim!.addParticles(data);
+  showCount();
+  if (placed.some((row) => row[5] === 0)) reveal("stars");
+  if (placed.some((row) => row[5] === 1)) reveal("dark matter");
+}
+
+/** Index of the grid cell at a point, or -1 outside an open box. */
+function cellAt([x, y]: Point): number {
+  let [i, j] = [Math.floor(x / cell()), Math.floor(y / cell())];
+  if (!box.open) [i, j] = [(i + sim!.nx) % sim!.nx, (j + sim!.ny) % sim!.ny];
+  return i < 0 || j < 0 || i >= sim!.nx || j >= sim!.ny ? -1 : j * sim!.nx + i;
+}
+
+/** Bucket: fill the region around a point with the material. */
+async function fill(at: Point) {
+  busy = true;
+  try {
+    const state = await sim!.readState();
+    if (cellAt(at) < 0) return;
+    const cells = flood(state, sim!.nx, sim!.ny, cellAt(at), !box.open);
+    if (material === "gas") {
+      fillGas(state, cells, options.density, options.temperature, scene().gamma);
+      sim!.writeState(state);
+      reveal("gas");
+    } else {
+      await put(fillParticles(cells, sim!.nx, sim!.cellsPerUnit, options.density, material));
+    }
+  } finally {
+    busy = false;
+  }
+}
+
+/** Eyedropper: take the gas density and temperature at a point as the paint. */
+async function pick(at: Point) {
+  busy = true;
+  try {
+    const state = await sim!.readState();
+    const k = cellAt(at) * 4;
+    if (k < 0) return;
+    const [rho, mx, my, energy] = state.subarray(k, k + 4);
+    const clamp = (value: number, { min, max }: { min: number; max: number }) => Math.min(max, Math.max(min, value));
+    densities.gas = clamp(rho, SLIDERS[1]);
+    options.temperature = clamp(((scene().gamma - 1) * (energy - (0.5 * (mx * mx + my * my)) / rho)) / rho, SLIDERS[2]);
+    material = "gas";
+    // Like Paint, go straight back to painting with what was picked up.
+    activeTool = icons.findIndex((icon) => icon.name === "Spray");
+    showPainting();
+    note(`picked density ${short(densities.gas)}, temperature ${short(options.temperature)}`);
+  } finally {
+    busy = false;
+  }
+}
+
+function beginStroke(at: Point) {
+  if (!sim || busy || !WORKING.includes(tool())) return;
+  const point = world(at);
+  if (tool() === "Bucket") void fill(point);
+  else if (tool() === "Eyedropper") void pick(point);
+  else stroke = { from: point, at, down: at, origin: point, placed: null };
+}
+
+/** Stamps are sized by the drag from where they were pressed; a tap gives a standard size. */
+const stampRadius = () => {
+  const dragged = stroke ? Math.hypot(stroke.at[0] - stroke.down[0], stroke.at[1] - stroke.down[1]) : 0;
+  return dragged > 4 ? dragged * view.scale : 4 * options.size * cell();
+};
+
+function endStroke() {
+  if (tool() === "Stamp" && sim && !busy) {
+    const { origin } = stroke!;
+    const radius = stampRadius();
+    if (options.stamp === "gas cloud") {
+      sim.paint({ a: origin, b: origin, radius, mode: "cloud", density: options.density, temperature: options.temperature });
+      reveal("gas");
+    } else {
+      void put(stamp(options.stamp, origin, radius, options.density, scene().gravity ?? 0));
+    }
+  }
+  if (tool() === "Eraser" && sim && !busy && sim.gravity.count > 0) {
+    // Close the gaps the eraser left, so the count is true and the room is free again.
+    busy = true;
+    void sim
+      .compact()
+      .then(showCount)
+      .finally(() => (busy = false));
+  }
+  stroke = null;
+}
+
+/** How many times a second the spray lays down its chosen density. */
+const SPRAY_RATE = 4;
+
+/** Lay down what the held tool paints over the last `seconds`. */
+function paintStroke(seconds: number) {
+  if (tool() === "Stamp") return;
+  const from = stroke!.from;
+  const to = world(stroke!.at);
+  stroke!.from = to;
+  const radius = options.size * cell();
+  const brush = { a: from, b: to, radius, density: options.density, temperature: options.temperature };
+
+  if (tool() === "Eraser") {
+    sim!.paint({ ...brush, mode: "erase" }, { particles: true });
+  } else if (material === "gas") {
+    // The spray builds gas up, reaching the chosen density after a quarter of a second in one place.
+    // The pencil draws a thin line at that density.
+    if (tool() === "Spray") sim!.paint({ ...brush, mode: "add", density: options.density * seconds * SPRAY_RATE });
+    else sim!.paint({ ...brush, mode: "set", radius: 1.5 * cell() });
+    reveal("gas");
+  } else if (tool() === "Spray") {
+    void put(scatter(from, to, radius, options.density * Math.PI * radius ** 2 * seconds * SPRAY_RATE, material));
+  } else {
+    // The pencil places single particles, a cell and a half apart along the stroke.
+    const gap = 1.5 * cell();
+    const dots: Point[] = stroke!.placed ? [] : [from];
+    let last = stroke!.placed ?? from;
+    for (let left = Math.hypot(to[0] - last[0], to[1] - last[1]); left >= gap; left -= gap) {
+      last = [last[0] + ((to[0] - last[0]) * gap) / left, last[1] + ((to[1] - last[1]) * gap) / left];
+      dots.push(last);
+    }
+    stroke!.placed = last;
+    void put(dots.flatMap((dot) => scatter(dot, dot, 0, PARTICLE_MASS, material)));
+  }
+}
+
+/** The ring that shows where and how wide the tool will paint. */
+function showRing() {
+  const ring = $("brush");
+  const sized = ["Spray", "Eraser", "Stamp"].includes(tool());
+  const centre = stroke && tool() === "Stamp" ? stroke.down : hover;
+  ring.hidden = !sized || !centre || !sim;
+  if (ring.hidden) return;
+  const radius = (tool() === "Stamp" ? stampRadius() : options.size * cell()) / view.scale;
+  ring.style.left = `${centre![0] - radius}px`;
+  ring.style.top = `${centre![1] - radius}px`;
+  ring.style.width = ring.style.height = `${2 * radius}px`;
+}
+
+// Everything the panels draw from now exists.
+showLayerState();
 
 // --- Start -----------------------------------------------------------------
 
@@ -483,8 +825,12 @@ async function start() {
   let frames = 0;
   let count = 0;
   let since = performance.now();
+  let last = performance.now();
   const frame = (now: number) => {
-    if (playing) sim!.step(STEPS_PER_FRAME * speed);
+    if (stroke && !busy) paintStroke(Math.min(0.05, (now - last) / 1000));
+    last = now;
+    showRing();
+    if (playing && !busy) sim!.step(STEPS_PER_FRAME * speed);
     if (count++ % 6 === 0) sim!.readClock().then(showTime);
 
     renderer!.draw(layers, scene().gamma, faint, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);

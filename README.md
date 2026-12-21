@@ -19,6 +19,21 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 |---|---|
 | Zoom | scroll wheel, trackpad pinch, two-finger pinch |
 | Pan | space + drag, middle-button drag, two-finger drag |
-| Run | `play`, `step` and speed buttons, bottom left |
+| Run | `play`, `step` (a short burst) and speed buttons, bottom left |
+| Paint | drag on the canvas with the main button or one finger; `blank canvas` is the scene to start from |
+| Tool, material, options | tool column: tool grid, then swatches (gas, stars, dark matter), then the tool's settings |
 | Scene | `scene:` button, top right |
 | What is shown | `view:` steps through presets; `[ ] layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range |
+
+## Tools
+
+| Tool | Does |
+|---|---|
+| spray | builds up gas, or scatters particles, under the brush |
+| pencil | draws a thin line of gas, or places single particles |
+| bucket | fills the region of similar gas density around the click |
+| eraser | thins the gas and removes particles under the brush |
+| eyedropper | takes the gas density and temperature under the click as the paint |
+| stamp | drops a gas cloud, star cluster, disc galaxy or dark halo; drag to size it |
+
+The other tools in the grid are not built yet.
