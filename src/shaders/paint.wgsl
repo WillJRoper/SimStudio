@@ -59,7 +59,11 @@ fn gas(@builtin(global_invocation_id) id: vec3u) {
       let painted = brush.density * vec4f(1.0, v, heat + 0.5 * dot(v, v));
       u = mix(u, painted, soft);
     } else {
-      u = u * mix(1.0, min(1.0, ERASED / rho), soft);
+      // What is left is thin, still, and no warmer than fresh paint. Left hot
+      // or moving, a wiped canvas would hold the time step down to a crawl.
+      let thin = min(rho, ERASED);
+      let warmth = min(u.w - 0.5 * dot(u.yz, u.yz) / rho, rho * heat) / rho;
+      u = mix(u, vec4f(thin, 0.0, 0.0, thin * max(warmth, 0.0)), soft);
     }
   }
   textureStore(dst, c, u);
