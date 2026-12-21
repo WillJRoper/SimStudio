@@ -1,0 +1,14 @@
+// Turn the fastest signal speed into a time step and advance the clock. Runs once per step.
+
+@group(0) @binding(0) var<storage, read_write> params: Params;
+@group(0) @binding(1) var<storage, read_write> maxSpeed: atomic<u32>;
+
+@compute @workgroup_size(1)
+fn main() {
+  let speed = bitcast<f32>(atomicExchange(&maxSpeed, 0u));
+  let courant = params.cfl / (params.n * max(speed, 1e-6));
+  // Never step past tEnd; once there, dt is zero and the step pass changes nothing.
+  let dt = clamp(params.tEnd - params.time, 0.0, courant);
+  params.dt = dt;
+  params.time += dt;
+}
