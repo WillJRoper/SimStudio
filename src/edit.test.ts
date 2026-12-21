@@ -1,0 +1,36 @@
+import { expect, test } from "vitest";
+import { disc, kick, move, within, type Point } from "./edit";
+
+const grid = { nx: 8, ny: 8, cellsPerUnit: 8, open: false };
+const gas = () => Float32Array.from({ length: 8 * 8 * 4 }, (_, k) => (k % 4 === 0 ? 1 : k % 4 === 3 ? 2 : 0));
+const square: Point[] = [[0.25, 0.25], [0.5, 0.25], [0.5, 0.5], [0.25, 0.5]];
+const mass = (state: Float32Array) => state.reduce((sum, v, k) => (k % 4 === 0 ? sum + v : sum), 0);
+
+test("within tells inside from outside", () => {
+  expect(within(square, 0.3, 0.3)).toBe(true);
+  expect(within(square, 0.6, 0.3)).toBe(false);
+  expect(within(disc([0, 0], 1), 0.5, 0.5)).toBe(true);
+});
+
+test("kick changes motion but not heat, inside only", () => {
+  const state = gas();
+  const particles = Float32Array.from([0.3, 0.3, 0, 0, 1, 0, 0, 0, 0.7, 0.7, 0, 0, 1, 0, 0, 0]);
+  kick(state, particles, grid, square, () => [2, 0]);
+  const k = 4 * (2 * 8 + 2);
+  expect([...state.slice(k, k + 4)]).toEqual([1, 2, 0, 4]);
+  expect([...state.slice(0, 4)]).toEqual([1, 0, 0, 2]);
+  expect([particles[2], particles[10]]).toEqual([2, 0]);
+});
+
+test("move carries gas and particles, wrapping round a periodic box", () => {
+  const state = gas();
+  state[4 * (2 * 8 + 2)] = 5;
+  const particles = Float32Array.from([0.3, 0.3, 0, 0, 1, 0, 0, 0]);
+  const used = move(state, particles, grid, square, [0.74, 0]);
+  expect(used).toEqual([0.75, 0]);
+  expect(state[4 * (2 * 8 + 0)]).toBe(5);
+  expect(state[4 * (2 * 8 + 2)]).toBeCloseTo(1e-5);
+  expect(particles[0]).toBeCloseTo(0.05);
+  // Four cells of 1 were overwritten by the square, and four left thin.
+  expect(mass(state)).toBeCloseTo(64 + 4 - 4, 3);
+});
