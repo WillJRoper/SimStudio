@@ -1,4 +1,4 @@
-// One time step of the Euler equations on a periodic grid.
+// One time step of the Euler equations on a periodic grid of square cells.
 //
 // Second order in space and time (MUSCL-Hancock): limited slopes in the
 // primitive variables, a half-step predictor, then HLLC fluxes at each face.
@@ -14,7 +14,7 @@ struct Cell {
 };
 
 fn load(c: vec2i) -> vec4f {
-  let n = i32(params.n);
+  let n = vec2i(textureDimensions(src));
   return toPrim(textureLoad(src, ((c % n) + n) % n, 0), params.gamma);
 }
 

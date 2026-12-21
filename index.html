@@ -10,6 +10,8 @@
       <span id="logo" class="logo" aria-hidden="true"></span>
       <span class="wordmark">SimStudio</span>
       <span class="spacer"></span>
+      <button id="scene" class="text-button" aria-label="Change scene and restart"></button>
+      <button id="field" class="text-button" aria-label="Change the quantity shown"></button>
       <button id="toggle-colourbar" class="text-button"></button>
       <button id="theme" class="text-button" aria-label="Switch between dark and light theme"></button>
     </header>
@@ -27,13 +29,17 @@
             <div id="colourbar-bar" class="colourbar-bar"></div>
             <div id="colourbar-ticks" class="colourbar-ticks"></div>
           </div>
-          <div>test density</div>
+          <div id="colourbar-label"></div>
         </div>
-        <div id="unsupported" class="panel unsupported" hidden></div>
+        <div id="message" class="panel message" hidden></div>
       </div>
     </main>
 
     <footer class="status">
+      <button id="play" class="word-button primary"></button>
+      <button id="step" class="word-button">step</button>
+      <button id="speed" class="word-button" aria-label="Change playback speed"></button>
+      <span id="status-time" class="ink"></span>
       <span id="status-xy"></span>
       <span id="status-zoom"></span>
       <span class="spacer"></span>

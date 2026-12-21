@@ -6,7 +6,7 @@ struct Params {
   gamma: f32, // adiabatic index
   cfl: f32,   // Courant factor
   tEnd: f32,  // steps stop advancing once time reaches this
-  n: f32,     // grid cells per side
+  n: f32,     // grid cells per unit length
 };
 
 const RHO_FLOOR = 1e-6;

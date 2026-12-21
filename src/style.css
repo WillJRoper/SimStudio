@@ -192,25 +192,46 @@ main {
   font-size: 11px;
 }
 
-.unsupported {
+.message {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  max-width: min(480px, 90%);
+  max-width: min(560px, 90%);
+  white-space: pre-wrap;
 }
 
 .status {
   flex: none;
-  height: 32px;
+  height: 40px;
   display: flex;
   align-items: center;
-  gap: 22px;
+  gap: 12px;
   padding: 0 16px;
   background: var(--panel);
   border-top: 1px solid var(--ink);
   color: var(--mute);
   font-size: 12px;
   white-space: pre;
+}
+
+.status .ink {
+  color: var(--ink);
+}
+
+.word-button {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--ink);
+  background: var(--well);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.word-button.primary {
+  min-width: 68px;
+  background: var(--coral);
+  color: var(--on-accent);
+  font-weight: 700;
 }
 
 [hidden] {

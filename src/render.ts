@@ -3,22 +3,28 @@ import type { Gpu } from "./gpu";
 import shader from "./shaders/field.wgsl?raw";
 import type { View } from "./view";
 
-/** Draws one scalar field through a colour map. */
+/** What to draw: which quantity, over what range. */
+export interface Shown {
+  /** 0 density, 1 temperature, 2 speed. */
+  field: number;
+  range: [number, number];
+  gamma: number;
+}
+
+/** Draws one quantity of a gas state texture through a colour map. */
 export class FieldRenderer {
   private pipeline: GPURenderPipeline;
+  private layout: GPUBindGroupLayout;
   private uniforms: GPUBuffer;
   private lutTexture: GPUTexture;
-  private fieldTexture: GPUTexture;
-  private bindGroup: GPUBindGroup;
+  private sampler: GPUSampler;
+  private groups = new WeakMap<GPUTexture, GPUBindGroup>();
 
-  /** log10 of the values at the bottom and top of the colour map. */
-  range: [number, number] = [-1, 3];
-
-  constructor(private gpu: Gpu, readonly n: number) {
+  constructor(private gpu: Gpu, readonly cellsPerUnit: number) {
     const { device, format } = gpu;
 
-    // r32float cannot be filtered, so the layout is spelled out rather than inferred.
-    const layout = device.createBindGroupLayout({
+    // The state texture cannot be filtered, so the layout is spelled out rather than inferred.
+    this.layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
@@ -28,56 +34,59 @@ export class FieldRenderer {
     });
     const module = device.createShaderModule({ code: shader });
     this.pipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
       vertex: { module, entryPoint: "vs" },
       fragment: { module, entryPoint: "fs", targets: [{ format }] },
     });
 
-    this.uniforms = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.fieldTexture = device.createTexture({
-      size: [n, n],
-      format: "r32float",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-    });
+    this.uniforms = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.lutTexture = device.createTexture({
       size: [256, 1],
       format: "rgba8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
-    this.bindGroup = device.createBindGroup({
-      layout,
-      entries: [
-        { binding: 0, resource: { buffer: this.uniforms } },
-        { binding: 1, resource: this.fieldTexture.createView() },
-        { binding: 2, resource: this.lutTexture.createView() },
-        { binding: 3, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) },
-      ],
-    });
+    this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   }
 
   setColourMap(name: MapName) {
     this.gpu.device.queue.writeTexture({ texture: this.lutTexture }, lut(name), {}, [256, 1]);
   }
 
-  /** Upload a whole n × n field, row by row from the top. */
-  setField(values: Float32Array<ArrayBuffer>) {
-    this.gpu.device.queue.writeTexture({ texture: this.fieldTexture }, values, { bytesPerRow: this.n * 4 }, [this.n, this.n]);
+  private groupFor(state: GPUTexture): GPUBindGroup {
+    let group = this.groups.get(state);
+    if (!group) {
+      group = this.gpu.device.createBindGroup({
+        layout: this.layout,
+        entries: [
+          { binding: 0, resource: { buffer: this.uniforms } },
+          { binding: 1, resource: state.createView() },
+          { binding: 2, resource: this.lutTexture.createView() },
+          { binding: 3, resource: this.sampler },
+        ],
+      });
+      this.groups.set(state, group);
+    }
+    return group;
   }
 
-  /** Draw to the canvas. `dpr` converts the view's CSS pixels to device pixels. */
-  draw(view: View, width: number, height: number, dpr: number) {
+  /** Draw `state` to the canvas. `dpr` converts the view's CSS pixels to device pixels. */
+  draw(state: GPUTexture, shown: Shown, view: View, width: number, height: number, dpr: number) {
     const { device, context } = this.gpu;
     device.queue.writeBuffer(
       this.uniforms,
       0,
-      new Float32Array([view.cx, view.cy, view.scale / dpr, this.range[0], width, height, this.range[1], this.n]),
+      new Float32Array([
+        view.cx, view.cy, view.scale / dpr, shown.range[0],
+        width, height, shown.range[1], this.cellsPerUnit,
+        shown.gamma, shown.field, 0, 0,
+      ]),
     );
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, this.bindGroup);
+    pass.setBindGroup(0, this.groupFor(state));
     pass.draw(3);
     pass.end();
     device.queue.submit([encoder.finish()]);

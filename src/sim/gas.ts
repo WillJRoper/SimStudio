@@ -10,7 +10,7 @@ const T_END_OFFSET = 16;
 const FOREVER = 1e30;
 
 /**
- * Gas on a periodic n × n grid, advanced entirely on the GPU.
+ * Gas on a periodic nx × ny grid of square cells, advanced entirely on the GPU.
  *
  * Each cell holds (density, x momentum, y momentum, energy) in one texel. A
  * step is three passes: find the fastest signal speed, turn it into a time
@@ -33,13 +33,14 @@ export class GasSim {
   time = 0;
   gamma = 5 / 3;
 
-  constructor(private gpu: Gpu, readonly n: number) {
-    if (n % WORKGROUP !== 0) throw new Error(`Grid size must be a multiple of ${WORKGROUP}.`);
+  /** `cellsPerUnit` sets the cell size: the box is nx / cellsPerUnit by ny / cellsPerUnit. */
+  constructor(private gpu: Gpu, readonly nx: number, readonly ny: number, readonly cellsPerUnit: number) {
+    if (nx % WORKGROUP !== 0 || ny % WORKGROUP !== 0) throw new Error(`Grid sizes must be multiples of ${WORKGROUP}.`);
     const { device } = gpu;
 
     this.textures = [0, 1].map(() =>
       device.createTexture({
-        size: [n, n],
+        size: [nx, ny],
         format: "rgba32float",
         usage:
           GPUTextureUsage.TEXTURE_BINDING |
@@ -122,11 +123,16 @@ export class GasSim {
     return this.textures[this.current];
   }
 
-  /** Replace the whole state and restart the clock. `state` is n × n × 4 conserved values. */
+  /** Free the GPU memory. The simulation cannot be used afterwards. */
+  destroy() {
+    this.textures.forEach((t) => t.destroy());
+  }
+
+  /** Replace the whole state and restart the clock. `state` is nx × ny × 4 conserved values, row by row. */
   setState(state: Float32Array<ArrayBuffer>, gamma: number, cfl = 0.4) {
     const { queue } = this.gpu.device;
-    queue.writeTexture({ texture: this.texture }, state, { bytesPerRow: this.n * 16 }, [this.n, this.n]);
-    queue.writeBuffer(this.params, 0, new Float32Array([0, 0, gamma, cfl, FOREVER, this.n, 0, 0]));
+    queue.writeTexture({ texture: this.texture }, state, { bytesPerRow: this.nx * 16 }, [this.nx, this.ny]);
+    queue.writeBuffer(this.params, 0, new Float32Array([0, 0, gamma, cfl, FOREVER, this.cellsPerUnit, 0, 0]));
     this.gamma = gamma;
     this.time = 0;
   }
@@ -139,19 +145,20 @@ export class GasSim {
   /** Advance by `count` time steps. */
   step(count = 1) {
     const { device } = this.gpu;
-    const groups = this.n / WORKGROUP;
+    const gx = this.nx / WORKGROUP;
+    const gy = this.ny / WORKGROUP;
     const encoder = device.createCommandEncoder();
     for (let i = 0; i < count; i++) {
       const pass = encoder.beginComputePass();
       pass.setPipeline(this.speedPipeline);
       pass.setBindGroup(0, this.speedGroups[this.current]);
-      pass.dispatchWorkgroups(groups, groups);
+      pass.dispatchWorkgroups(gx, gy);
       pass.setPipeline(this.clockPipeline);
       pass.setBindGroup(0, this.clockGroup);
       pass.dispatchWorkgroups(1);
       pass.setPipeline(this.stepPipeline);
       pass.setBindGroup(0, this.stepGroups[this.current]);
-      pass.dispatchWorkgroups(groups, groups);
+      pass.dispatchWorkgroups(gx, gy);
       pass.end();
       this.current = 1 - this.current;
     }
@@ -175,10 +182,10 @@ export class GasSim {
   /** Copy the whole state back from the GPU. Slow; for checks and saving, not every frame. */
   async readState(): Promise<Float32Array> {
     const { device } = this.gpu;
-    const bytes = this.n * this.n * 16;
+    const bytes = this.nx * this.ny * 16;
     const buffer = device.createBuffer({ size: bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const encoder = device.createCommandEncoder();
-    encoder.copyTextureToBuffer({ texture: this.texture }, { buffer, bytesPerRow: this.n * 16 }, [this.n, this.n]);
+    encoder.copyTextureToBuffer({ texture: this.texture }, { buffer, bytesPerRow: this.nx * 16 }, [this.nx, this.ny]);
     device.queue.submit([encoder.finish()]);
     await buffer.mapAsync(GPUMapMode.READ);
     const out = new Float32Array(buffer.getMappedRange().slice(0));

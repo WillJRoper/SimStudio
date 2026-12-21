@@ -1,16 +1,18 @@
-// Draw a scalar field through a colour map on a log scale.
+// Draw one quantity of the gas state through a colour map.
 
 struct Uniforms {
   centre: vec2f, // world position at the centre of the canvas
   scale: f32,    // world units per device pixel
-  lo: f32,       // log10 of the value mapped to the bottom of the colour map
+  lo: f32,       // value mapped to the bottom of the colour map
   size: vec2f,   // canvas size in device pixels
-  hi: f32,       // log10 of the value mapped to the top of the colour map
-  n: f32,        // grid cells per side
+  hi: f32,       // value mapped to the top of the colour map
+  n: f32,        // grid cells per unit length
+  gamma: f32,    // adiabatic index, needed to recover pressure
+  field: f32,    // 0 density, 1 temperature, 2 speed
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
-@group(0) @binding(1) var field: texture_2d<f32>;
+@group(0) @binding(1) var state: texture_2d<f32>;
 @group(0) @binding(2) var lut: texture_2d<f32>;
 @group(0) @binding(3) var lutSampler: sampler;
 
@@ -25,12 +27,21 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let world = u.centre + (pos.xy - 0.5 * u.size) * u.scale;
 
-  // The box is periodic, so the field repeats. Copies outside the box are dimmed.
-  let cell = vec2i(fract(world) * u.n);
-  let value = textureLoad(field, cell, 0).r;
-  let t = clamp((log(max(value, 1e-30)) / log(10.0) - u.lo) / (u.hi - u.lo), 0.0, 1.0);
-  let colour = textureSampleLevel(lut, lutSampler, vec2f(t, 0.5), 0.0).rgb;
+  // The box is periodic, so positions wrap. The view never spans more than one box.
+  let dims = vec2i(textureDimensions(state));
+  let cell = ((vec2i(floor(world * u.n)) % dims) + dims) % dims;
+  let c = textureLoad(state, cell, 0);
+  let rho = max(c.x, 1e-6);
+  let v = c.yz / rho;
 
-  let inside = all(world >= vec2f(0.0)) && all(world < vec2f(1.0));
-  return vec4f(colour * select(0.35, 1.0, inside), 1.0);
+  var value = rho;
+  if (u.field == 1.0) {
+    // Pressure over density: temperature up to a constant.
+    value = (u.gamma - 1.0) * (c.w / rho - 0.5 * dot(v, v));
+  } else if (u.field == 2.0) {
+    value = length(v);
+  }
+
+  let t = clamp((value - u.lo) / (u.hi - u.lo), 0.0, 1.0);
+  return vec4f(textureSampleLevel(lut, lutSampler, vec2f(t, 0.5), 0.0).rgb, 1.0);
 }

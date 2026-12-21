@@ -11,9 +11,13 @@ npm run build    # type check and static build into dist/
 
 Look and feel: `DESIGN.md`. Logo and icon drawings: `design/`.
 
+The gas solver needs a real GPU, so its checks (shock tube against the exact solution, mass conservation) run in the browser: open the app with `?check` on the address.
+
 ## Controls
 
 | Action | Input |
 |---|---|
 | Zoom | scroll wheel, trackpad pinch, two-finger pinch |
 | Pan | space + drag, middle-button drag, two-finger drag |
+| Run | `play`, `step` and speed buttons, bottom left |
+| Scene, quantity shown | `scene:` and `show:` buttons, top right |

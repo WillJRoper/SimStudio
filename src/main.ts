@@ -4,11 +4,15 @@ import "./style.css";
 import icons from "../design/icons.json";
 import logoSvg from "../design/logo.svg?raw";
 import { cssGradient, MAP_NAMES, type MapName } from "./colourmaps";
-import { initGpu } from "./gpu";
+import { initGpu, type Gpu } from "./gpu";
 import { FieldRenderer } from "./render";
-import { fit, pan, screenToWorld, zoomAt, type View } from "./view";
+import { runChecks } from "./sim/check";
+import { GasSim } from "./sim/gas";
+import { FIELD_NAMES, sample, SCENES } from "./sim/scenes";
+import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
 
-const GRID = 512;
+/** Grid cells along the longer side of the box. */
+const CELLS = 512;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -79,16 +83,19 @@ function showActiveTool() {
 }
 showActiveTool();
 
-// --- Colour map and colourbar ----------------------------------------------
+// --- What is shown ---------------------------------------------------------
 
 let mapName = (MAP_NAMES.includes(saved("map") as MapName) ? saved("map") : "plasma") as MapName;
 let showColourbar = saved("colourbar") !== "off";
+let sceneIndex = 0;
+let fieldIndex = 0;
+let gpu: Gpu | undefined;
 let renderer: FieldRenderer | undefined;
+let sim: GasSim | undefined;
+let box: Box = { lx: 1, ly: 1 };
 
-const SUPERSCRIPT: Record<string, string> = {
-  "-": "⁻", "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
-};
-const powerOfTen = (k: number) => "10" + [...String(k)].map((c) => SUPERSCRIPT[c]).join("");
+const scene = () => SCENES[sceneIndex];
+const fieldName = () => FIELD_NAMES[fieldIndex];
 
 function applyColourMap() {
   renderer?.setColourMap(mapName);
@@ -99,6 +106,34 @@ function applyColourMap() {
 function applyColourbar() {
   $("colourbar").hidden = !showColourbar;
   $("toggle-colourbar").textContent = `${showColourbar ? "[x]" : "[ ]"} colourbar`;
+}
+
+function applyField() {
+  const [lo, hi] = scene().ranges[fieldName()];
+  $("field").textContent = `show:${fieldName()}`;
+  $("colourbar-label").textContent = fieldName();
+  const ticks = [];
+  for (let k = 4; k >= 0; k--) ticks.push(`<span>– ${(lo + ((hi - lo) * k) / 4).toFixed(2)}</span>`);
+  $("colourbar-ticks").innerHTML = ticks.join("");
+}
+
+function loadScene() {
+  $("scene").textContent = `scene:${scene().name}`;
+  if (gpu) {
+    // A scene is built for the canvas as it is now: the box takes its shape.
+    const grid = gridFor(canvas.clientWidth, canvas.clientHeight, CELLS);
+    if (sim?.nx !== grid.nx || sim?.ny !== grid.ny) {
+      sim?.destroy();
+      sim = new GasSim(gpu, grid.nx, grid.ny, CELLS);
+    }
+    box = grid.box;
+    sim.setState(sample(scene(), grid.nx, grid.ny, CELLS), scene().gamma);
+    $("status-grid").textContent = `${grid.nx} × ${grid.ny}`;
+    moved = false;
+    view = fit(canvas.clientWidth, canvas.clientHeight, box);
+  }
+  applyField();
+  showTime();
 }
 
 $("map").onclick = () => {
@@ -113,63 +148,69 @@ $("toggle-colourbar").onclick = () => {
   applyColourbar();
 };
 
+$("field").onclick = () => {
+  fieldIndex = (fieldIndex + 1) % FIELD_NAMES.length;
+  applyField();
+};
+
+// ponytail: cycling through scenes stands in for the preset gallery.
+$("scene").onclick = () => {
+  sceneIndex = (sceneIndex + 1) % SCENES.length;
+  loadScene();
+};
+
+// --- Playback --------------------------------------------------------------
+
+const SPEEDS = [1, 2, 4];
+const STEPS_PER_FRAME = 2;
+let playing = false;
+let speed = 1;
+
+function applyPlayback() {
+  $("play").textContent = playing ? "pause" : "play";
+  $("speed").textContent = `x${speed}`;
+}
+
+function showTime() {
+  $("status-time").textContent = `t = ${(sim?.time ?? 0).toFixed(3)}`;
+}
+
+$("play").onclick = () => {
+  playing = !playing;
+  applyPlayback();
+};
+
+$("step").onclick = () => {
+  playing = false;
+  applyPlayback();
+  sim?.step(1);
+  sim?.readClock().then(showTime);
+};
+
+$("speed").onclick = () => {
+  speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
+  applyPlayback();
+};
+
 applyColourMap();
 applyColourbar();
-
-// --- Test field ------------------------------------------------------------
-
-/**
- * A made-up density field so the viewer has something to show.
- *
- * ponytail: stands in for the gas solver's output; delete when stage 2 lands.
- */
-function testField(n: number): Float32Array<ArrayBuffer> {
-  const blob = (x: number, y: number, cx: number, cy: number, a: number, b: number, tilt: number, peak: number) => {
-    const c = Math.cos(tilt);
-    const s = Math.sin(tilt);
-    const u = ((x - cx) * c + (y - cy) * s) / a;
-    const v = (-(x - cx) * s + (y - cy) * c) / b;
-    return peak * Math.exp(-0.5 * (u * u + v * v));
-  };
-  // Cheap repeatable noise so the field looks like data rather than a drawing.
-  const noise = (i: number, j: number) => {
-    const h = Math.sin(i * 12.9898 + j * 78.233) * 43758.5453;
-    return h - Math.floor(h);
-  };
-  const out = new Float32Array(n * n);
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const x = (i + 0.5) / n;
-      const y = (j + 0.5) / n;
-      const rho =
-        0.15 +
-        blob(x, y, 0.36, 0.42, 0.16, 0.05, -0.4, 900) +
-        blob(x, y, 0.36, 0.42, 0.26, 0.11, -0.4, 12) +
-        blob(x, y, 0.7, 0.62, 0.09, 0.035, 0.5, 300) +
-        blob(x, y, 0.7, 0.62, 0.16, 0.08, 0.5, 6) +
-        blob(x, y, 0.53, 0.52, 0.2, 0.02, 0.55, 3);
-      out[j * n + i] = rho * (0.75 + 0.5 * noise(i, j));
-    }
-  }
-  return out;
-}
+applyPlayback();
 
 // --- Viewer ----------------------------------------------------------------
 
 const canvas = $<HTMLCanvasElement>("canvas");
-let view: View = fit(canvas.clientWidth, canvas.clientHeight);
-const fitScale = () => fit(canvas.clientWidth, canvas.clientHeight).scale;
+let view: View = fit(canvas.clientWidth, canvas.clientHeight, box);
+const fitScale = () => fit(canvas.clientWidth, canvas.clientHeight, box).scale;
 
-let fitted = false;
+let moved = false;
 function resize() {
   const dpr = devicePixelRatio;
   canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
   canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
-  // The first size seen can predate the stylesheet, so fit again once laid out.
-  if (!fitted && canvas.clientHeight > 150) {
-    view = fit(canvas.clientWidth, canvas.clientHeight);
-    fitted = true;
-  }
+  // Stay fully zoomed out through layout changes until the user moves the view.
+  if (!moved) view = fit(canvas.clientWidth, canvas.clientHeight, box);
+  // The box keeps the shape it was built with, so a reshaped canvas crops it rather than repeat it.
+  view.scale = Math.min(view.scale, fitScale());
 }
 new ResizeObserver(resize).observe(canvas);
 resize();
@@ -187,7 +228,8 @@ canvas.addEventListener(
     e.preventDefault();
     const [x, y] = local(e);
     const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
-    view = zoomAt(view, x, y, canvas.clientWidth, canvas.clientHeight, factor);
+    moved = true;
+    view = zoomAt(view, x, y, canvas.clientWidth, canvas.clientHeight, factor, box);
   },
   { passive: false },
 );
@@ -219,23 +261,24 @@ canvas.addEventListener("pointerdown", (e) => {
 
 canvas.addEventListener("pointermove", (e) => {
   const now = local(e);
-  const [wx, wy] = screenToWorld(view, now[0], now[1], canvas.clientWidth, canvas.clientHeight);
+  const [wx, wy] = screenToWorld(view, now[0], now[1], canvas.clientWidth, canvas.clientHeight, box);
   $("status-xy").textContent = `x ${wx.toFixed(3)}  y ${wy.toFixed(3)}`;
 
   const before = pointers.get(e.pointerId);
   if (!before) return;
   pointers.set(e.pointerId, now);
   if (!dragging) return;
+  moved = true;
 
   if (pointers.size === 2) {
     // The other finger has not moved in this event, so the pinch is about it.
     const other = [...pointers.entries()].find(([id]) => id !== e.pointerId)![1];
     const dist = (p: [number, number]) => Math.hypot(p[0] - other[0], p[1] - other[1]);
-    view = pan(view, (now[0] - before[0]) / 2, (now[1] - before[1]) / 2);
+    view = pan(view, (now[0] - before[0]) / 2, (now[1] - before[1]) / 2, box);
     const mid: [number, number] = [(now[0] + other[0]) / 2, (now[1] + other[1]) / 2];
-    if (dist(before) > 0) view = zoomAt(view, mid[0], mid[1], canvas.clientWidth, canvas.clientHeight, dist(now) / dist(before));
+    if (dist(before) > 0) view = zoomAt(view, mid[0], mid[1], canvas.clientWidth, canvas.clientHeight, dist(now) / dist(before), box);
   } else {
-    view = pan(view, now[0] - before[0], now[1] - before[1]);
+    view = pan(view, now[0] - before[0], now[1] - before[1], box);
   }
 });
 
@@ -248,32 +291,42 @@ canvas.addEventListener("pointercancel", release);
 
 // --- Start -----------------------------------------------------------------
 
+function message(text: string) {
+  const box = $("message");
+  box.hidden = false;
+  box.textContent = text;
+}
+
 async function start() {
-  let gpu;
   try {
     gpu = await initGpu(canvas);
   } catch (error) {
-    const box = $("unsupported");
-    box.hidden = false;
-    box.textContent = `${(error as Error).message} SimStudio needs WebGPU: try a current version of Chrome, Edge or Safari.`;
+    message(`${(error as Error).message} SimStudio needs WebGPU: try a current version of Chrome, Edge or Safari.`);
     $("colourbar").hidden = true;
     return;
   }
 
-  renderer = new FieldRenderer(gpu, GRID);
-  renderer.setField(testField(GRID));
+  renderer = new FieldRenderer(gpu, CELLS);
   applyColourMap();
 
-  const [lo, hi] = renderer.range;
-  const ticks = [];
-  for (let k = hi; k >= lo; k--) ticks.push(`<span>– ${powerOfTen(k)}</span>`);
-  $("colourbar-ticks").innerHTML = ticks.join("");
-  $("status-grid").textContent = `${GRID} × ${GRID}`;
+  // Solver checks, run by opening the app with ?check on the address.
+  if (new URLSearchParams(location.search).has("check")) {
+    const results = await runChecks(gpu);
+    const lines = results.map((r) => `${r.pass ? "pass" : "FAIL"}  ${r.name}: ${r.value.toExponential(2)} (limit ${r.limit})`);
+    console.log(`simstudio-check\n${lines.join("\n")}`);
+    message(lines.join("\n"));
+  }
+  loadScene();
 
   let frames = 0;
+  let count = 0;
   let since = performance.now();
   const frame = (now: number) => {
-    renderer!.draw(view, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
+    if (playing) sim!.step(STEPS_PER_FRAME * speed);
+    if (count++ % 6 === 0) sim!.readClock().then(showTime);
+
+    const shown = { field: fieldIndex, range: scene().ranges[fieldName()], gamma: scene().gamma };
+    renderer!.draw(sim!.texture, shown, view, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
     $("status-zoom").textContent = `zoom ×${(fitScale() / view.scale).toFixed(1)}`;
     frames++;
     if (now - since >= 500) {
