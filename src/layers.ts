@@ -33,13 +33,16 @@ export const PRESETS: { name: string; show: Partial<Record<Component, string>> }
   { name: "everything", show: { gas: "density", "dark matter": "density", stars: "density" } },
 ];
 
-/** Starting scale and range for a property. Gas ranges come from the scene. */
-export function defaultRange(scene: Scene, component: Component, property: string): Pick<Layer, "log" | "range"> {
+/**
+ * Starting scale and range for a property. Gas ranges come from the scene.
+ * Particle ranges come from the particles: densities start at `faint`, the
+ * density of a thin scatter of them, and speeds run up to `fast`.
+ */
+export function defaultRange(scene: Scene, component: Component, property: string, faint: number, fast: number): Pick<Layer, "log" | "range"> {
   if (component === "gas") {
     return { log: property === "density" && scene.logDensity === true, range: [...scene.ranges[property as FieldName]] };
   }
-  // ponytail: fixed ranges for particles; fit them to the data if they turn out to suit few scenes.
-  return property === "density" ? { log: true, range: [1, 1000] } : { log: false, range: [0, 2] };
+  return property === "density" ? { log: true, range: [faint, 1000 * faint] } : { log: false, range: [0, fast] };
 }
 
 export function startingLayers(): Layers {

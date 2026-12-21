@@ -5,7 +5,10 @@ import fieldShader from "./shaders/field.wgsl?raw";
 import common from "./shaders/gas_common.wgsl?raw";
 import mapShader from "./shaders/maps.wgsl?raw";
 import type { GasSim } from "./sim/gas";
-import type { View } from "./view";
+import type { Box, View } from "./view";
+
+/** Must match FINER in the map and field shaders. */
+const FINER = 2;
 
 /**
  * Draws a simulation as layered colour-mapped images: gas straight from its
@@ -22,6 +25,7 @@ export class FieldRenderer {
 
   private sim?: GasSim;
   private maps?: GPUBuffer;
+  private mapCells = 0;
   private mapGroup?: GPUBindGroup;
   private fieldGroups = new WeakMap<GPUTexture, GPUBindGroup>();
 
@@ -62,7 +66,7 @@ export class FieldRenderer {
       });
     }
 
-    this.uniforms = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.uniforms = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.lutTexture = device.createTexture({
       size: [256, COMPONENTS.length],
       format: "rgba8unorm",
@@ -76,8 +80,9 @@ export class FieldRenderer {
     const { device } = this.gpu;
     this.maps?.destroy();
     this.sim = sim;
-    // Four values per cell; see the map shader.
-    this.maps = device.createBuffer({ size: sim.nx * sim.ny * 16, usage: GPUBufferUsage.STORAGE });
+    // Four values per cell, on a grid FINER times finer each way than the gas; see the map shader.
+    this.mapCells = FINER * FINER * sim.nx * sim.ny;
+    this.maps = device.createBuffer({ size: this.mapCells * 16, usage: GPUBufferUsage.STORAGE });
     this.mapGroup = device.createBindGroup({
       layout: this.mapLayout,
       entries: [sim.params, sim.gravity.particles, this.maps].map((buffer, binding) => ({ binding, resource: { buffer } })),
@@ -104,17 +109,18 @@ export class FieldRenderer {
   }
 
   /** Draw to the canvas. `dpr` converts the view's CSS pixels to device pixels. */
-  draw(layers: Layers, gamma: number, view: View, width: number, height: number, dpr: number) {
+  draw(layers: Layers, gamma: number, faint: number, view: View, box: Box, width: number, height: number, dpr: number) {
     const sim = this.sim;
     if (!sim) return;
     const { device, context } = this.gpu;
 
-    const uniforms = [view.cx, view.cy, view.scale / dpr, sim.cellsPerUnit, width, height, gamma, 0];
+    const uniforms = [view.cx, view.cy, view.scale / dpr, sim.cellsPerUnit, width, height, gamma, box.open ? 1 : 0];
     for (const component of COMPONENTS) {
       const layer = layers[component];
       const [lo, hi] = layer.log ? layer.range.map(Math.log10) : layer.range;
       uniforms.push(layer.visible ? PROPERTIES[component].indexOf(layer.property) : -1, lo, hi, layer.log ? 1 : 0);
     }
+    uniforms.push(faint, 0, 0, 0);
     device.queue.writeBuffer(this.uniforms, 0, new Float32Array(uniforms));
     device.queue.writeTexture(
       { texture: this.lutTexture },
@@ -128,7 +134,7 @@ export class FieldRenderer {
       const pass = encoder.beginComputePass();
       pass.setBindGroup(0, this.mapGroup!);
       pass.setPipeline(this.mapPipelines.clear);
-      pass.dispatchWorkgroups(Math.ceil((sim.nx * sim.ny) / 64));
+      pass.dispatchWorkgroups(Math.ceil(this.mapCells / 64));
       if (sim.gravity.count > 0) {
         pass.setPipeline(this.mapPipelines.bin);
         pass.dispatchWorkgroups(Math.ceil(sim.gravity.count / 64));

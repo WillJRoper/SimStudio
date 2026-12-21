@@ -35,6 +35,49 @@ export function disc(cx: number, cy: number, radius: number, count: number): [nu
   });
 }
 
+/** A random number from a bell curve of unit width. */
+function bell(): number {
+  return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+}
+
+// Share of a clump's endless profile that falls inside its cut-off at 3a.
+const KEPT = 0.9;
+
+/**
+ * A clump of particles that holds itself up against gravity: density falls as
+ * 1 / (1 + r²/a²)² out to 3a, and random speeds are `spread` each way
+ * everywhere, which balances a total mass of 2 spread² / G. Rows are
+ * [x, y, vx, vy], most tightly bound first, so the head of the list is a core
+ * that stays a core.
+ */
+function clump(cx: number, cy: number, a: number, count: number, spread: number): number[][] {
+  const rows = Array.from({ length: count }, () => {
+    const inside = KEPT * Math.random();
+    const r = a * Math.sqrt(inside / (1 - inside));
+    const angle = 2 * Math.PI * Math.random();
+    const [vx, vy] = [spread * bell(), spread * bell()];
+    const energy = 0.5 * (vx * vx + vy * vy) + 2 * spread * spread * Math.log(1 + (r * r) / (a * a));
+    return [cx + r * Math.cos(angle), cy + r * Math.sin(angle), vx, vy, energy];
+  });
+  return rows.sort((p, q) => p[4] - q[4]);
+}
+
+// The two clumps of the halo merger: each holds this mass of particles and of
+// gas, the gas spread like the particles and as warm as they are fast, so both
+// start in balance.
+const HALO = { count: 15000, particles: 0.5, gas: 0.08 };
+
+function haloes(box: Box, gravity: number) {
+  const size = Math.min(box.lx, box.ly);
+  const spread = Math.sqrt((gravity * (HALO.particles / KEPT + HALO.gas)) / 2);
+  const at = [-1, 1].map((side) => ({
+    cx: box.lx / 2 + side * 0.22 * size,
+    cy: box.ly / 2 + side * 0.06 * size,
+    drift: -0.25 * side,
+  }));
+  return { a: 0.05 * size, spread, at };
+}
+
 export const SCENES: Scene[] = [
   {
     // Kelvin-Helmholtz instability: a dense band sliding through thinner gas,
@@ -73,9 +116,11 @@ export const SCENES: Scene[] = [
     ranges: { density: [0.05, 300], temperature: [0, 0.3], speed: [0, 1.5] },
     at(x, y, box) {
       const r2 = (x - box.lx / 2) ** 2 + (y - box.ly / 2) ** 2;
-      const size = 0.14 * Math.min(box.lx, box.ly);
-      const rho = 0.01 + 6 * Math.exp(-r2 / (2 * size * size)) * (1 + 0.3 * (Math.random() - 0.5));
-      return [rho, 0, 0, 0.01 * rho];
+      // Small enough that the rebound stays inside the box whatever its shape.
+      const size = 0.1 * Math.min(box.lx, box.ly);
+      const rho = 0.01 + 12 * Math.exp(-r2 / (2 * size * size)) * (1 + 0.3 * (Math.random() - 0.5));
+      // Cold enough to fall in to a tenth of its size, warm enough that the core stays many cells across.
+      return [rho, 0, 0, 0.02 * rho];
     },
   },
   {
@@ -85,7 +130,9 @@ export const SCENES: Scene[] = [
     gravity: 1,
     open: true,
     logDensity: true,
-    ranges: { density: [0.003, 0.3], temperature: [0, 3], speed: [0, 1.5] },
+    // Thin gas fills the box only because something must. The scale starts above
+    // it, so gas shows just where the stars gather it.
+    ranges: { density: [0.02, 2], temperature: [0, 3], speed: [0, 1.5] },
     at() {
       return [0.01, 0, 0, 0.01];
     },
@@ -93,6 +140,37 @@ export const SCENES: Scene[] = [
       const count = 20000;
       const radius = 0.3 * Math.min(box.lx, box.ly);
       return disc(box.lx / 2, box.ly / 2, radius, count).map(([x, y]) => [x, y, 0, 0, 1 / count, 0]);
+    },
+  },
+  {
+    // Two clumps of dark matter, each with stars at its heart and gas throughout,
+    // falling together. Stars and dark matter pass through; the gas collides.
+    name: "halo merger",
+    gamma: 5 / 3,
+    gravity: 1,
+    open: true,
+    logDensity: true,
+    ranges: { density: [0.03, 30], temperature: [0, 1.5], speed: [0, 1.5] },
+    at(x, y, box) {
+      const { a, spread, at } = haloes(box, this.gravity!);
+      let rho = 0.002;
+      let push = 0;
+      for (const { cx, cy, drift } of at) {
+        const r2 = (x - cx) ** 2 + (y - cy) ** 2;
+        const own = HALO.gas / (Math.PI * a * a) / (1 + r2 / (a * a)) ** 2;
+        rho += own;
+        push += own * drift;
+      }
+      return [rho, push / rho, 0, rho * spread * spread];
+    },
+    particles(box) {
+      const { a, spread, at } = haloes(box, this.gravity!);
+      // The most tightly bound fifth of each clump are its stars, the rest dark matter.
+      return at.flatMap(({ cx, cy, drift }) =>
+        clump(cx, cy, a, HALO.count, spread).map(([x, y, vx, vy], k) => [
+          x, y, vx + drift, vy, HALO.particles / HALO.count, k < 0.2 * HALO.count ? 0 : 1,
+        ]),
+      );
     },
   },
 ];

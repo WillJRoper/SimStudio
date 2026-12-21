@@ -6,9 +6,10 @@ const H = 600;
 const { nx, ny, box } = gridFor(W, H, 512);
 
 test("the grid takes the shape of the canvas", () => {
-  expect([nx, ny]).toEqual([512, 352]);
-  expect(gridFor(H, W, 512).ny).toBe(512);
-  expect(box.ly).toBeCloseTo(352 / 512);
+  expect([nx, ny]).toEqual([480, 320]);
+  expect(gridFor(1512, 794, 512)).toMatchObject({ nx: 544, ny: 288 });
+  expect(gridFor(H, W, 512).ny).toBe(480);
+  expect(box.ly).toBeCloseTo(320 / 480);
 });
 
 test("the fitted view shows the whole box and no more", () => {

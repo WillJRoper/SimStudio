@@ -2,7 +2,7 @@
 // either wrap around or let gas flow out freely.
 //
 // Second order in space and time (MUSCL-Hancock): limited slopes in the
-// primitive variables, a half-step predictor, then HLLC fluxes at each face.
+// primitive variables, a half-step predictor, then a Riemann flux at each face.
 // Gravity is a kick applied to the state as it is read: the second half of the
 // last step's kick and the first half of this one, both from the current potential.
 
@@ -15,7 +15,11 @@ struct Cell {
   w: vec4f,  // primitive state advanced half a step
   sx: vec4f, // limited difference across the cell in x
   sy: vec4f, // limited difference across the cell in y
+  jump: f32, // largest fractional pressure step to a neighbour; large in a shock
 };
+
+// Pressure steps above this mark a shock.
+const SHOCK = 0.5;
 
 // The cell that stands in for `c` when it lies off the grid.
 fn inGrid(c: vec2i) -> vec2i {
@@ -34,11 +38,11 @@ fn stateAt(cell: vec2i) -> vec4f {
   let c = inGrid(cell);
   var u = textureLoad(src, c, 0);
   // Beyond an open edge is a copy of the edge cell, so gas leaves freely. If that
-  // copy would flow back in, thin it to almost nothing at rest: nothing enters.
+  // copy would flow back in, mirror its motion instead, like a wall: nothing
+  // enters, and gas pulled away from the edge simply thins out behind it.
   let outward = vec2f(cell - c);
   if (params.open > 0.0 && dot(u.yz, outward) < 0.0) {
-    let w = toPrim(u, params.gamma);
-    return 0.01 * vec4f(w.x, 0.0, 0.0, w.w / (params.gamma - 1.0));
+    u = vec4f(u.x, u.yz * (1.0 - 2.0 * abs(sign(outward))), u.w);
   }
   if (params.gravity == 0.0) { return u; }
   let pull = -0.5 * params.n * vec2f(
@@ -67,8 +71,15 @@ fn floors(w: vec4f) -> vec4f {
 
 fn cell(c: vec2i) -> Cell {
   let w = load(c);
-  let sx = limit(w - load(c - vec2i(1, 0)), load(c + vec2i(1, 0)) - w);
-  let sy = limit(w - load(c - vec2i(0, 1)), load(c + vec2i(0, 1)) - w);
+  let x0 = load(c - vec2i(1, 0));
+  let x1 = load(c + vec2i(1, 0));
+  let y0 = load(c - vec2i(0, 1));
+  let y1 = load(c + vec2i(0, 1));
+  let sx = limit(w - x0, x1 - w);
+  let sy = limit(w - y0, y1 - w);
+  let high = max(max(x0.w, x1.w), max(y0.w, y1.w));
+  let low = min(min(x0.w, x1.w), min(y0.w, y1.w));
+  let jump = max(high - w.w, w.w - low) / min(low, w.w);
 
   // Primitive-form Euler equations, with cell differences standing in for gradients.
   let g = params.gamma;
@@ -79,16 +90,20 @@ fn cell(c: vec2i) -> Cell {
     -(w.y * sx.w + g * w.w * sx.y) - (w.z * sy.w + g * w.w * sy.z),
   );
   let half = 0.5 * params.dt * params.n;
-  return Cell(floors(w + half * ddt), sx, sy);
+  return Cell(floors(w + half * ddt), sx, sy, jump);
 }
 
 fn conserved(w: vec4f) -> vec4f {
   return vec4f(w.x, w.x * w.y, w.x * w.z, w.w / (params.gamma - 1.0) + 0.5 * w.x * dot(w.yz, w.yz));
 }
 
-// HLLC flux through a face whose normal is x. States are (density, normal
+// Flux through a face whose normal is x. States are (density, normal
 // velocity, transverse velocity, pressure); the flux is in the same order.
-fn hllc(l: vec4f, r: vec4f) -> vec4f {
+//
+// Normally HLLC, which keeps contacts and shear layers sharp. Beside a shock
+// (`rough`) it falls back to HLL, which smears them: a shock lying along the
+// grid is unstable to ripples across it under HLLC, and that smearing damps them.
+fn riemann(l: vec4f, r: vec4f, rough: bool) -> vec4f {
   let g = params.gamma;
   let cl = sqrt(g * l.w / l.x);
   let cr = sqrt(g * r.w / r.x);
@@ -101,6 +116,7 @@ fn hllc(l: vec4f, r: vec4f) -> vec4f {
   let fr = vec4f(ur.y, ur.y * r.y + r.w, ur.z * r.y, (ur.w + r.w) * r.y);
   if (sl >= 0.0) { return fl; }
   if (sr <= 0.0) { return fr; }
+  if (rough) { return (sr * fl - sl * fr + sl * sr * (ur - ul)) / (sr - sl); }
 
   // Speed of the contact between the two star states.
   let ml = l.x * (sl - l.y);
@@ -118,8 +134,8 @@ fn hllc(l: vec4f, r: vec4f) -> vec4f {
 }
 
 // The same flux through a face whose normal is y: swap the velocity roles in and out.
-fn hllcY(l: vec4f, r: vec4f) -> vec4f {
-  return hllc(l.xzyw, r.xzyw).xzyw;
+fn riemannY(l: vec4f, r: vec4f, rough: bool) -> vec4f {
+  return riemann(l.xzyw, r.xzyw, rough).xzyw;
 }
 
 @compute @workgroup_size(8, 8)
@@ -131,10 +147,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let down = cell(c - vec2i(0, 1));
   let up = cell(c + vec2i(0, 1));
 
-  let fxLo = hllc(floors(left.w + 0.5 * left.sx), floors(me.w - 0.5 * me.sx));
-  let fxHi = hllc(floors(me.w + 0.5 * me.sx), floors(right.w - 0.5 * right.sx));
-  let fyLo = hllcY(floors(down.w + 0.5 * down.sy), floors(me.w - 0.5 * me.sy));
-  let fyHi = hllcY(floors(me.w + 0.5 * me.sy), floors(up.w - 0.5 * up.sy));
+  // Each face is judged from the two cells it joins, so both compute the same flux.
+  let fxLo = riemann(floors(left.w + 0.5 * left.sx), floors(me.w - 0.5 * me.sx), max(left.jump, me.jump) > SHOCK);
+  let fxHi = riemann(floors(me.w + 0.5 * me.sx), floors(right.w - 0.5 * right.sx), max(me.jump, right.jump) > SHOCK);
+  let fyLo = riemannY(floors(down.w + 0.5 * down.sy), floors(me.w - 0.5 * me.sy), max(down.jump, me.jump) > SHOCK);
+  let fyHi = riemannY(floors(me.w + 0.5 * me.sy), floors(up.w - 0.5 * up.sy), max(me.jump, up.jump) > SHOCK);
 
   textureStore(dst, c, stateAt(c) - params.dt * params.n * (fxHi - fxLo + fyHi - fyLo));
 }

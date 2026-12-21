@@ -93,8 +93,15 @@ let sceneIndex = Math.max(0, SCENES.findIndex((s) => s.name === saved("scene")))
 /** Index into PRESETS, or -1 once the layers have been changed by hand. */
 let presetIndex = 0;
 const layers = startingLayers();
+for (const component of COMPONENTS) {
+  const map = saved(`map.${component}`) as MapName;
+  if (MAP_NAMES.includes(map)) layers[component].map = map;
+}
 /** Components the current scene contains. */
 const present = new Set<Component>(["gas"]);
+/** Density of a thin scatter of the scene's particles: where their maps start to show. */
+let faint = 1;
+let fast = 1;
 let gpu: Gpu | undefined;
 let renderer: FieldRenderer | undefined;
 let sim: GasSim | undefined;
@@ -104,7 +111,7 @@ const scene = () => SCENES[sceneIndex];
 const format = (value: number) => (Math.abs(value) >= 10 ? value.toFixed(0) : String(Number(value.toPrecision(2))));
 
 function resetRange(component: Component) {
-  Object.assign(layers[component], defaultRange(scene(), component, layers[component].property));
+  Object.assign(layers[component], defaultRange(scene(), component, layers[component].property, faint, fast));
 }
 
 /** Switch to a one-click view. Components the scene lacks stay hidden. */
@@ -203,6 +210,7 @@ const layerRows = new Map<Component, { sync(): void }>();
 /** Bring every control and the colourbars in step with `layers`. */
 function showLayerState() {
   $("preset").textContent = `view:${presetIndex < 0 ? "custom" : PRESETS[presetIndex].name}`;
+  for (const component of COMPONENTS) save(`map.${component}`, layers[component].map);
   layerRows.forEach((row) => row.sync());
 
   // One colourbar per visible layer.
@@ -233,17 +241,28 @@ function loadScene() {
     const grid = gridFor(canvas.clientWidth, canvas.clientHeight, CELLS);
     if (sim?.nx !== grid.nx || sim?.ny !== grid.ny) {
       sim?.destroy();
-      sim = new GasSim(gpu, grid.nx, grid.ny, CELLS);
+      sim = new GasSim(gpu, grid.nx, grid.ny, grid.cells);
       renderer!.setSim(sim);
     }
     box = { ...grid.box, open: scene().open };
-    const start = sample(scene(), grid.nx, grid.ny, CELLS);
+    const start = sample(scene(), grid.nx, grid.ny, grid.cells);
     sim.setState(start);
 
     present.clear();
     present.add("gas");
-    for (let k = 5; k < start.particles!.length; k += PARTICLE_FLOATS) present.add(start.particles![k] === 1 ? "dark matter" : "stars");
     const count = sim.gravity.count;
+    let mass = 0;
+    let motion = 0;
+    for (let k = 0; k < start.particles!.length; k += PARTICLE_FLOATS) {
+      const p = start.particles!;
+      mass += p[k + 4];
+      motion += p[k + 4] * (p[k + 2] ** 2 + p[k + 3] ** 2);
+      present.add(start.particles![k + 5] === 1 ? "dark matter" : "stars");
+    }
+    // A tenth of one typical particle per grid cell.
+    faint = count ? (0.1 * mass * grid.cells ** 2) / count : 1;
+    // Twice as fast as the particles start out, or as their own gravity can make them.
+    fast = count ? 2 * Math.sqrt(motion / mass + (scene().gravity ?? 0) * mass) || 1 : 1;
     $("status-grid").textContent = `${grid.nx} × ${grid.ny}${count ? `  ${count} particles` : ""}`;
     moved = false;
     view = fit(canvas.clientWidth, canvas.clientHeight, box);
@@ -453,7 +472,7 @@ async function start() {
     if (playing) sim!.step(STEPS_PER_FRAME * speed);
     if (count++ % 6 === 0) sim!.readClock().then(showTime);
 
-    renderer!.draw(layers, scene().gamma, view, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
+    renderer!.draw(layers, scene().gamma, faint, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
     $("status-zoom").textContent = `zoom ×${(fitScale() / view.scale).toFixed(1)}`;
     frames++;
     if (now - since >= 500) {

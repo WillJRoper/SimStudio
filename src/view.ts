@@ -28,12 +28,22 @@ const MIN_SCALE = 1e-5;
 
 const wrap = (x: number, length: number) => x - length * Math.floor(x / length);
 
-/** Grid and box matching a canvas shape: `cells` square cells along the longer side. */
-export function gridFor(w: number, h: number, cells: number): { nx: number; ny: number; box: Box } {
-  // The gravity solver halves the grid several times, so sides come in multiples of 32.
-  const short = Math.max(32, Math.round((cells * Math.min(w, h)) / Math.max(w, h) / 32) * 32);
-  const [nx, ny] = w >= h ? [cells, short] : [short, cells];
-  return { nx, ny, box: { lx: nx / cells, ly: ny / cells } };
+/**
+ * Grid and box matching a canvas shape: about `cells` square cells along the
+ * longer side, which has length 1.
+ */
+export function gridFor(w: number, h: number, cells: number): { nx: number; ny: number; cells: number; box: Box } {
+  // The gravity solver halves the grid several times, so sides come in multiples
+  // of 32. Of a few lengths near `cells`, take the one whose shorter side lands
+  // closest to the canvas shape, so the box fills the canvas with little cropped.
+  const shape = Math.min(w, h) / Math.max(w, h);
+  let [long, short, miss] = [cells, 32, Infinity];
+  for (const tried of [0, -32, 32, -64, 64].map((d) => cells + d)) {
+    const side = Math.max(32, Math.round((tried * shape) / 32) * 32);
+    if (Math.abs(side / tried - shape) < miss - 1e-9) [long, short, miss] = [tried, side, Math.abs(side / tried - shape)];
+  }
+  const [nx, ny] = w >= h ? [long, short] : [short, long];
+  return { nx, ny, cells: long, box: { lx: nx / long, ly: ny / long } };
 }
 
 /** The most zoomed-out view: as much of the box as fits without repeating. */

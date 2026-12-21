@@ -1,4 +1,4 @@
-// Bin the particles onto the gas grid so they can be drawn as maps.
+// Bin the particles onto a grid so they can be drawn as maps.
 // Each cell holds, for stars then dark matter: surface density, and density times speed.
 
 struct Particle {
@@ -8,6 +8,8 @@ struct Particle {
   kind: f32, // 0 star, 1 dark matter
   pad: vec2f,
 };
+
+const FINER = 2;
 
 @group(0) @binding(0) var<storage, read> params: Params;
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
@@ -29,27 +31,39 @@ fn add(k: u32, value: f32) {
   }
 }
 
+// A particle's share for the three cells around it along one axis: a smooth
+// bump one and a half cells wide, given its offset from the middle cell.
+fn bump(d: f32) -> vec3f {
+  return vec3f(0.5 * (0.5 - d) * (0.5 - d), 0.75 - d * d, 0.5 * (0.5 + d) * (0.5 + d));
+}
+
 @compute @workgroup_size(64)
 fn bin(@builtin(global_invocation_id) id: vec3u) {
   if (f32(id.x) >= params.count) { return; }
   let p = particles[id.x];
   if (p.mass <= 0.0) { return; }
 
-  // Share between the four nearest cells, as the gravity solver does.
-  let n = vec2i(i32(params.nx), i32(params.ny));
-  let g = p.pos * params.n - 0.5;
+  // The map is FINER times finer than the gas grid, so stars look sharper than the gas they sit in.
+  let n = FINER * vec2i(i32(params.nx), i32(params.ny));
+  let perUnit = f32(FINER) * params.n;
+  let g = p.pos * perUnit;
   let c = vec2i(floor(g));
-  let f = g - floor(g);
-  let density = p.mass * params.n * params.n;
+  let wx = bump(g.x - f32(c.x) - 0.5);
+  let wy = bump(g.y - f32(c.y) - 0.5);
+  let density = p.mass * perUnit * perUnit;
   let speed = length(p.vel);
   let slot = 2u * u32(clamp(p.kind, 0.0, 1.0));
-  for (var j = 0; j < 2; j++) {
-    for (var i = 0; i < 2; i++) {
-      let w = ((c + vec2i(i, j)) % n + n) % n;
-      let weight = mix(1.0 - f.x, f.x, f32(i)) * mix(1.0 - f.y, f.y, f32(j));
+  for (var j = 0; j < 3; j++) {
+    for (var i = 0; i < 3; i++) {
+      var w = c + vec2i(i - 1, j - 1);
+      if (params.open > 0.0) {
+        if (any(w < vec2i(0)) || any(w >= n)) { continue; }
+      } else {
+        w = (w % n + n) % n;
+      }
       let k = 4u * u32(w.y * n.x + w.x) + slot;
-      add(k, density * weight);
-      add(k + 1u, density * weight * speed);
+      add(k, density * wx[i] * wy[j]);
+      add(k + 1u, density * wx[i] * wy[j] * speed);
     }
   }
 }
