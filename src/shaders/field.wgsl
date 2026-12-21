@@ -20,6 +20,8 @@ struct Uniforms {
 
 // Particle maps are this many times finer than the gas grid; see the map shader.
 const FINER = 2;
+// Values per map cell; see the map shader.
+const SLOTS = 5;
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var state: texture_2d<f32>;
@@ -69,7 +71,7 @@ fn gasValue(world: vec2f, property: f32) -> f32 {
 fn mapAt(cell: vec2i, slot: i32) -> vec2f {
   let dims = FINER * vec2i(textureDimensions(state));
   let w = inGrid(cell, dims);
-  let k = 4 * (w.y * dims.x + w.x) + slot;
+  let k = SLOTS * (w.y * dims.x + w.x) + slot;
   return vec2f(maps[k], maps[k + 1]);
 }
 
@@ -122,6 +124,21 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     // slowly enough that a lone particle shows as a soft spot, not a hard disc.
     let cover = select(smoothstep(0.0, 10.0 * u.faint, found.y), shaded.a, layer.property == 0.0);
     colour = mix(colour, shaded.rgb, cover);
+  }
+
+  // Black holes go on top, with the stars: a ring at the edge of the hole's
+  // reach, where it feeds from, and a black core half as wide.
+  if (u.layers[2].property >= 0.0) {
+    let g = world * u.n * f32(FINER) - 0.5;
+    let c = vec2i(floor(g));
+    let f = g - floor(g);
+    let depth = mix(
+      mix(mapAt(c, 4).x, mapAt(c + vec2i(1, 0), 4).x, f.x),
+      mix(mapAt(c + vec2i(0, 1), 4).x, mapAt(c + vec2i(1, 1), 4).x, f.x),
+      f.y,
+    );
+    colour = mix(colour, vec3f(1.0, 0.72, 0.35), smoothstep(0.02, 0.1, depth) * (1.0 - smoothstep(0.14, 0.22, depth)));
+    colour = mix(colour, vec3f(0.0), smoothstep(0.5, 0.58, depth));
   }
   return vec4f(colour, 1.0);
 }

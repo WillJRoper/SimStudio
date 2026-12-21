@@ -1,7 +1,10 @@
 // Bin the particles onto a grid so they can be drawn as maps.
-// Each cell holds, for stars then dark matter: surface density, and density times speed.
+// Each cell holds, for stars then dark matter: surface density, and density
+// times speed; then how deep it lies inside the nearest black hole's reach.
 
 const FINER = 2;
+// Values per map cell. Must match the field shader and the renderer.
+const SLOTS = 5u;
 
 @group(0) @binding(0) var<storage, read> params: Params;
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
@@ -9,9 +12,9 @@ const FINER = 2;
 
 @compute @workgroup_size(64)
 fn clear(@builtin(global_invocation_id) id: vec3u) {
-  let base = 4u * id.x;
+  let base = SLOTS * id.x;
   if (base >= arrayLength(&maps)) { return; }
-  for (var k = 0u; k < 4u; k++) { atomicStore(&maps[base + k], 0u); }
+  for (var k = 0u; k < SLOTS; k++) { atomicStore(&maps[base + k], 0u); }
 }
 
 // Add from many particles at once. Atomics are integers, so the float is swapped in by bit pattern.
@@ -44,6 +47,26 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
   let wy = bump(g.y - f32(c.y) - 0.5);
   let density = p.mass * perUnit * perUnit;
   let speed = length(p.vel);
+
+  // A black hole marks the disc it feeds from: 1 at its centre, 0 at the edge
+  // of its reach. Positive floats order like their bit patterns, so the
+  // nearest hole wins with a plain maximum.
+  if (p.kind == 2.0) {
+    let reach = f32(FINER) * params.reach;
+    let r = i32(ceil(reach));
+    for (var j = -r; j <= r; j++) {
+      for (var i = -r; i <= r; i++) {
+        var w = c + vec2i(i, j);
+        if (params.open > 0.0) {
+          if (any(w < vec2i(0)) || any(w >= n)) { continue; }
+        } else {
+          w = (w % n + n) % n;
+        }
+        let depth = 1.0 - length(vec2f(c + vec2i(i, j)) + 0.5 - g) / reach;
+        if (depth > 0.0) { atomicMax(&maps[SLOTS * u32(w.y * n.x + w.x) + 4u], bitcast<u32>(depth)); }
+      }
+    }
+  }
   // Sinks are drawn with the stars.
   let first = select(0u, 2u, p.kind == 1.0);
   for (var j = 0; j < 3; j++) {
@@ -54,7 +77,7 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
       } else {
         w = (w % n + n) % n;
       }
-      let k = 4u * u32(w.y * n.x + w.x) + first;
+      let k = SLOTS * u32(w.y * n.x + w.x) + first;
       add(k, density * wx[i] * wy[j]);
       add(k + 1u, density * wx[i] * wy[j] * speed);
     }
