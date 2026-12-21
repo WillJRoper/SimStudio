@@ -46,16 +46,19 @@ const KEPT = 0.9;
 /**
  * A clump of particles that holds itself up against gravity: density falls as
  * 1 / (1 + r²/a²)² out to 3a, and random speeds are `spread` each way
- * everywhere, which balances a total mass of 2 spread² / G. Rows are
- * [x, y, vx, vy], most tightly bound first, so the head of the list is a core
- * that stays a core.
+ * everywhere, which balances a total mass of 2 spread² / G. `turn` is the share
+ * of that support given as spin instead, anticlockwise: 0 is a round swarm,
+ * near 1 a cold spinning disc. Rows are [x, y, vx, vy], most tightly bound
+ * first, so the head of the list is a core that stays a core.
  */
-function clump(cx: number, cy: number, a: number, count: number, spread: number): number[][] {
+function clump(cx: number, cy: number, a: number, count: number, spread: number, turn = 0): number[][] {
   const rows = Array.from({ length: count }, () => {
     const inside = KEPT * Math.random();
     const r = a * Math.sqrt(inside / (1 - inside));
     const angle = 2 * Math.PI * Math.random();
-    const [vx, vy] = [spread * bell(), spread * bell()];
+    const hot = spread * Math.sqrt(1 - turn);
+    const spin = (Math.sqrt(turn) * 2 * spread * r) / Math.hypot(a, r);
+    const [vx, vy] = [hot * bell() - spin * Math.sin(angle), hot * bell() + spin * Math.cos(angle)];
     const energy = 0.5 * (vx * vx + vy * vy) + 2 * spread * spread * Math.log(1 + (r * r) / (a * a));
     return [cx + r * Math.cos(angle), cy + r * Math.sin(angle), vx, vy, energy];
   });
@@ -130,16 +133,45 @@ export const SCENES: Scene[] = [
     gravity: 1,
     open: true,
     logDensity: true,
-    // Thin gas fills the box only because something must. The scale starts above
-    // it, so gas shows just where the stars gather it.
-    ranges: { density: [0.02, 2], temperature: [0, 3], speed: [0, 1.5] },
+    ranges: { density: [0.003, 0.3], temperature: [0, 8], speed: [0, 1.5] },
     at() {
-      return [0.01, 0, 0, 0.01];
+      // Thin gas, warm enough that its pressure holds it up against the stars'
+      // pull: it gathers gently around them instead of draining from the edges.
+      return [0.01, 0, 0, 0.04];
     },
     particles(box) {
       const count = 20000;
       const radius = 0.3 * Math.min(box.lx, box.ly);
       return disc(box.lx / 2, box.ly / 2, radius, count).map(([x, y]) => [x, y, 0, 0, 1 / count, 0]);
+    },
+  },
+  {
+    // After Holmberg (1941), who followed two discs of light bulbs past each
+    // other by hand: two spinning discs of stars pass close, and each pulls
+    // the other out into arms.
+    name: "holmberg flyby",
+    gamma: 5 / 3,
+    gravity: 1,
+    open: true,
+    logDensity: true,
+    ranges: { density: [0.003, 0.3], temperature: [0, 8], speed: [0, 1.5] },
+    at() {
+      // Thin warm gas, as in the star collapse: the stars are the story.
+      return [0.01, 0, 0, 0.04];
+    },
+    particles(box) {
+      const size = Math.min(box.lx, box.ly);
+      const count = 8000;
+      const mass = 0.5;
+      const spread = Math.sqrt((this.gravity! * mass) / KEPT / 2);
+      // The discs start side by side, each moving too slowly to circle the
+      // other, so they swing in for a slow, grazing pass. Both spin the way
+      // they pass, which draws the longest arms.
+      return [-1, 1].flatMap((side) =>
+        clump(box.lx / 2 + side * 0.25 * size, box.ly / 2, 0.05 * size, count, spread, 0.9).map(([x, y, vx, vy]) => [
+          x, y, vx, vy + 0.5 * side, mass / count, 0,
+        ]),
+      );
     },
   },
   {
