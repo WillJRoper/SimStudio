@@ -2,13 +2,29 @@ import type { Gpu } from "../gpu";
 import clockShader from "../shaders/gas_clock.wgsl?raw";
 import common from "../shaders/gas_common.wgsl?raw";
 import speedShader from "../shaders/gas_speed.wgsl?raw";
+import paintShader from "../shaders/paint.wgsl?raw";
 import stepShader from "../shaders/gas_step.wgsl?raw";
-import { Gravity, GRID_MULTIPLE, PARTICLE_FLOATS } from "./gravity";
+import { Gravity, GRID_MULTIPLE, MAX_PARTICLES, PARTICLE_FLOATS } from "./gravity";
 
 const WORKGROUP = 8;
 const PARAMS_FLOATS = 16;
 const T_END_OFFSET = 16;
+const COUNT_OFFSET = 36;
 const FOREVER = 1e30;
+
+/** One segment of a brush stroke, in box coordinates. */
+export interface Brush {
+  a: [number, number];
+  b: [number, number];
+  radius: number;
+  /** What it does to gas: add, set, erase, or add a cloud centred on `a`. */
+  mode: "add" | "set" | "erase" | "cloud";
+  /** Gas density added at the centre, or set. */
+  density: number;
+  /** Pressure over density of painted gas. */
+  temperature: number;
+}
+const BRUSH_MODES = ["add", "set", "erase", "cloud"];
 
 /** Everything needed to start a simulation. */
 export interface Start {
@@ -44,6 +60,11 @@ export class GasSim {
   private speedGroups: GPUBindGroup[];
   private stepGroups: GPUBindGroup[];
   private clockGroup: GPUBindGroup;
+  private brush: GPUBuffer;
+  private paintPipeline: GPUComputePipeline;
+  private paintGroups: GPUBindGroup[];
+  private erasePipeline: GPUComputePipeline;
+  private eraseGroup: GPUBindGroup;
   private current = 0;
   private clockPending = false;
   private gravityOn = false;
@@ -137,6 +158,44 @@ export class GasSim {
         { binding: 1, resource: { buffer: this.maxSpeed } },
       ],
     });
+
+    // Painting reads one texture and writes the other, as a step does, with the brush in place of the potential.
+    this.brush = device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const paint = device.createShaderModule({ code: common + paintShader });
+    this.paintPipeline = device.createComputePipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [stepLayout] }),
+      compute: { module: paint, entryPoint: "gas" },
+    });
+    this.paintGroups = views.map((view, i) =>
+      device.createBindGroup({
+        layout: stepLayout,
+        entries: [
+          { binding: 0, resource: { buffer: this.params } },
+          { binding: 1, resource: view },
+          { binding: 2, resource: views[1 - i] },
+          { binding: 3, resource: { buffer: this.brush } },
+        ],
+      }),
+    );
+    const eraseLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: C, buffer: { type: "read-only-storage" } },
+        { binding: 3, visibility: C, buffer: { type: "read-only-storage" } },
+        { binding: 4, visibility: C, buffer: { type: "storage" } },
+      ],
+    });
+    this.erasePipeline = device.createComputePipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [eraseLayout] }),
+      compute: { module: paint, entryPoint: "erase" },
+    });
+    this.eraseGroup = device.createBindGroup({
+      layout: eraseLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.params } },
+        { binding: 3, resource: { buffer: this.brush } },
+        { binding: 4, resource: { buffer: this.gravity.particles } },
+      ],
+    });
   }
 
   /** Free the GPU memory. The simulation cannot be used afterwards. */
@@ -219,6 +278,70 @@ export class GasSim {
     device.queue.submit([encoder.finish()]);
   }
 
+  /** Apply one segment of a brush stroke to the gas, and with `particles` remove the particles under it. */
+  paint(brush: Brush, { gas = true, particles = false } = {}) {
+    const { device } = this.gpu;
+    device.queue.writeBuffer(
+      this.brush,
+      0,
+      new Float32Array([...brush.a, ...brush.b, brush.radius, BRUSH_MODES.indexOf(brush.mode), brush.density, brush.temperature]),
+    );
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    if (gas) {
+      pass.setPipeline(this.paintPipeline);
+      pass.setBindGroup(0, this.paintGroups[this.current]);
+      pass.dispatchWorkgroups(this.nx / WORKGROUP, this.ny / WORKGROUP);
+      this.current = 1 - this.current;
+    }
+    if (particles && this.gravity.count > 0) {
+      pass.setPipeline(this.erasePipeline);
+      pass.setBindGroup(0, this.eraseGroup);
+      pass.dispatchWorkgroups(Math.ceil(this.gravity.count / 64));
+    }
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  }
+
+  /** Room left for new particles. Removed ones still take up room until `compact`. */
+  get room(): number {
+    return MAX_PARTICLES - this.gravity.count;
+  }
+
+  /** Add particles, PARTICLE_FLOATS values each; those beyond the room left are dropped. */
+  addParticles(rows: Float32Array<ArrayBuffer>) {
+    const { device } = this.gpu;
+    const added = rows.subarray(0, Math.min(rows.length, this.room * PARTICLE_FLOATS));
+    if (added.length === 0) return;
+    device.queue.writeBuffer(this.gravity.particles, this.gravity.count * PARTICLE_FLOATS * 4, added);
+    this.setCount(this.gravity.count + added.length / PARTICLE_FLOATS);
+  }
+
+  private setCount(count: number) {
+    this.gravity.count = count;
+    this.gpu.device.queue.writeBuffer(this.params, COUNT_OFFSET, new Float32Array([count]));
+  }
+
+  /**
+   * Close the gaps left by removed particles, making room for new ones.
+   * Nothing else may touch the simulation until this resolves.
+   */
+  async compact() {
+    const all = await this.readBuffer(this.gravity.particles, this.gravity.count * PARTICLE_FLOATS);
+    const kept = new Float32Array(all.length);
+    let n = 0;
+    for (let k = 0; k < all.length; k += PARTICLE_FLOATS) {
+      if (all[k + 4] > 0) kept.set(all.subarray(k, k + PARTICLE_FLOATS), n++ * PARTICLE_FLOATS);
+    }
+    this.gpu.device.queue.writeBuffer(this.gravity.particles, 0, kept.subarray(0, n * PARTICLE_FLOATS));
+    this.setCount(n);
+  }
+
+  /** Replace the gas state, leaving the clock and the particles alone. */
+  writeState(state: Float32Array<ArrayBuffer>) {
+    this.gpu.device.queue.writeTexture({ texture: this.texture }, state, { bytesPerRow: this.nx * 16 }, [this.nx, this.ny]);
+  }
+
   /** Refresh `time` from the GPU. Cheap; skips if a read is already under way. */
   async readClock() {
     if (this.clockPending) return;
@@ -234,7 +357,7 @@ export class GasSim {
   }
 
   /** Copy a buffer back from the GPU. Slow; for checks and saving, not every frame. */
-  async readBuffer(source: GPUBuffer, floats: number): Promise<Float32Array> {
+  async readBuffer(source: GPUBuffer, floats: number): Promise<Float32Array<ArrayBuffer>> {
     const { device } = this.gpu;
     const buffer = device.createBuffer({ size: floats * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const encoder = device.createCommandEncoder();
@@ -247,7 +370,7 @@ export class GasSim {
   }
 
   /** Copy the whole gas state back from the GPU. Slow, like readBuffer. */
-  async readState(): Promise<Float32Array> {
+  async readState(): Promise<Float32Array<ArrayBuffer>> {
     const { device } = this.gpu;
     const bytes = this.nx * this.ny * 16;
     const buffer = device.createBuffer({ size: bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
