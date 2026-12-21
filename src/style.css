@@ -162,9 +162,14 @@ main {
   top: 14px;
   right: 14px;
   display: flex;
+  gap: 14px;
+  font-size: 12px;
+}
+
+.colourbar-item {
+  display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 12px;
 }
 
 .colourbar .text-button {
@@ -190,6 +195,45 @@ main {
   flex-direction: column;
   justify-content: space-between;
   font-size: 11px;
+}
+
+.layers {
+  top: 14px;
+  left: 14px;
+  display: grid;
+  grid-template-columns: repeat(7, auto);
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+}
+
+.layers .text-button {
+  height: 24px;
+  padding: 0;
+  text-align: left;
+}
+
+.layers .head {
+  color: var(--mute);
+}
+
+.layers select,
+.layers input {
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+}
+
+.layers input {
+  width: 64px;
+}
+
+.layers .off {
+  opacity: 0.45;
 }
 
 .message {

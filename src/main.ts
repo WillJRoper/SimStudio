@@ -5,10 +5,12 @@ import icons from "../design/icons.json";
 import logoSvg from "../design/logo.svg?raw";
 import { cssGradient, MAP_NAMES, type MapName } from "./colourmaps";
 import { initGpu, type Gpu } from "./gpu";
+import { COMPONENTS, defaultRange, PRESETS, PROPERTIES, startingLayers, type Component } from "./layers";
 import { FieldRenderer } from "./render";
 import { runChecks } from "./sim/check";
 import { GasSim } from "./sim/gas";
-import { FIELD_NAMES, sample, SCENES } from "./sim/scenes";
+import { PARTICLE_FLOATS } from "./sim/gravity";
+import { sample, SCENES } from "./sim/scenes";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
 
 /** Grid cells along the longer side of the box. */
@@ -85,40 +87,143 @@ showActiveTool();
 
 // --- What is shown ---------------------------------------------------------
 
-let mapName = (MAP_NAMES.includes(saved("map") as MapName) ? saved("map") : "plasma") as MapName;
 let showColourbar = saved("colourbar") !== "off";
+let showLayers = false;
 let sceneIndex = Math.max(0, SCENES.findIndex((s) => s.name === saved("scene")));
-let fieldIndex = 0;
+/** Index into PRESETS, or -1 once the layers have been changed by hand. */
+let presetIndex = 0;
+const layers = startingLayers();
+/** Components the current scene contains. */
+const present = new Set<Component>(["gas"]);
 let gpu: Gpu | undefined;
 let renderer: FieldRenderer | undefined;
 let sim: GasSim | undefined;
 let box: Box = { lx: 1, ly: 1 };
 
 const scene = () => SCENES[sceneIndex];
-const fieldName = () => FIELD_NAMES[fieldIndex];
-const logShown = () => fieldName() === "density" && scene().logDensity === true;
+const format = (value: number) => (Math.abs(value) >= 10 ? value.toFixed(0) : String(Number(value.toPrecision(2))));
 
-function applyColourMap() {
-  renderer?.setColourMap(mapName);
-  $("map").textContent = `map:${mapName}`;
-  $("colourbar-bar").style.background = cssGradient(mapName);
+function resetRange(component: Component) {
+  Object.assign(layers[component], defaultRange(scene(), component, layers[component].property));
 }
 
-function applyColourbar() {
-  $("colourbar").hidden = !showColourbar;
-  $("toggle-colourbar").textContent = `${showColourbar ? "[x]" : "[ ]"} colourbar`;
-}
-
-function applyField() {
-  const [lo, hi] = scene().ranges[fieldName()];
-  $("field").textContent = `show:${fieldName()}`;
-  $("colourbar-label").textContent = fieldName();
-  const ticks = [];
-  for (let k = 4; k >= 0; k--) {
-    const value = logShown() ? lo * (hi / lo) ** (k / 4) : lo + ((hi - lo) * k) / 4;
-    ticks.push(`<span>– ${value >= 10 ? value.toFixed(0) : value.toPrecision(2)}</span>`);
+/** Switch to a one-click view. Components the scene lacks stay hidden. */
+function applyPreset(index: number) {
+  presetIndex = index;
+  for (const component of COMPONENTS) {
+    const property = PRESETS[index].show[component];
+    layers[component].visible = property !== undefined && present.has(component);
+    if (property) layers[component].property = property;
+    resetRange(component);
   }
-  $("colourbar-ticks").innerHTML = ticks.join("");
+  showLayerState();
+}
+
+// The layers panel: one row per component, built once and kept in step with `layers`.
+const layerRows = new Map<Component, { sync(): void }>();
+{
+  const panel = $("layers");
+  for (const title of ["layer", "shows", "colour map", "scale", "from", "to", ""]) {
+    const head = document.createElement("span");
+    head.className = "head";
+    head.textContent = title;
+    panel.append(head);
+  }
+  const select = (options: readonly string[], label: string) => {
+    const el = document.createElement("select");
+    el.setAttribute("aria-label", label);
+    for (const option of options) el.add(new Option(option));
+    return el;
+  };
+  for (const component of COMPONENTS) {
+    const layer = layers[component];
+    const changed = () => {
+      presetIndex = -1;
+      showLayerState();
+    };
+    const visible = document.createElement("button");
+    visible.className = "text-button";
+    visible.onclick = () => {
+      layer.visible = !layer.visible;
+      changed();
+    };
+    const property = select(PROPERTIES[component], `${component}: property shown`);
+    property.onchange = () => {
+      layer.property = property.value;
+      resetRange(component);
+      changed();
+    };
+    const map = select(MAP_NAMES, `${component}: colour map`);
+    map.onchange = () => {
+      layer.map = map.value as MapName;
+      changed();
+    };
+    const scale = document.createElement("button");
+    scale.className = "text-button";
+    scale.onclick = () => {
+      // A logarithmic scale cannot start at or below zero.
+      if (!layer.log && layer.range[0] <= 0) layer.range[0] = layer.range[1] / 1000;
+      layer.log = !layer.log;
+      changed();
+    };
+    const bounds = [0, 1].map((side) => {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.step = "any";
+      input.setAttribute("aria-label", `${component}: ${side ? "top" : "bottom"} of range`);
+      input.onchange = () => {
+        const value = Number(input.value);
+        if (Number.isFinite(value) && (!layer.log || value > 0)) layer.range[side] = value;
+        changed();
+      };
+      return input;
+    });
+    const reset = document.createElement("button");
+    reset.className = "text-button";
+    reset.textContent = "reset";
+    reset.onclick = () => {
+      resetRange(component);
+      changed();
+    };
+    const cells = [visible, property, map, scale, ...bounds, reset];
+    panel.append(...cells);
+    layerRows.set(component, {
+      sync() {
+        visible.textContent = `${layer.visible ? "[x]" : "[ ]"} ${component}`;
+        property.value = layer.property;
+        map.value = layer.map;
+        scale.textContent = layer.log ? "log" : "linear";
+        bounds.forEach((input, side) => (input.value = String(Number(layer.range[side].toPrecision(4)))));
+        cells.slice(1).forEach((cell) => cell.classList.toggle("off", !layer.visible));
+      },
+    });
+  }
+}
+
+/** Bring every control and the colourbars in step with `layers`. */
+function showLayerState() {
+  $("preset").textContent = `view:${presetIndex < 0 ? "custom" : PRESETS[presetIndex].name}`;
+  layerRows.forEach((row) => row.sync());
+
+  // One colourbar per visible layer.
+  const bars = COMPONENTS.filter((c) => layers[c].visible).map((component) => {
+    const { property, map, log, range } = layers[component];
+    const [lo, hi] = range;
+    const ticks = [4, 3, 2, 1, 0].map((k) => `<span>– ${format(log ? lo * (hi / lo) ** (k / 4) : lo + ((hi - lo) * k) / 4)}</span>`);
+    return `<div class="colourbar-item">
+      <button class="text-button" data-component="${component}" aria-label="Change colour map for ${component}">map:${map}</button>
+      <div class="colourbar-body">
+        <div class="colourbar-bar" style="background:${cssGradient(map)}"></div>
+        <div class="colourbar-ticks">${ticks.join("")}</div>
+      </div>
+      <div>${component}<br>${property}</div>
+    </div>`;
+  });
+  $("colourbar").innerHTML = bars.join("");
+  $("colourbar").hidden = !showColourbar || bars.length === 0;
+  $("toggle-colourbar").textContent = `${showColourbar ? "[x]" : "[ ]"} colourbar`;
+  $("layers").hidden = !showLayers;
+  $("toggle-layers").textContent = `${showLayers ? "[x]" : "[ ]"} layers`;
 }
 
 function loadScene() {
@@ -129,33 +234,52 @@ function loadScene() {
     if (sim?.nx !== grid.nx || sim?.ny !== grid.ny) {
       sim?.destroy();
       sim = new GasSim(gpu, grid.nx, grid.ny, CELLS);
+      renderer!.setSim(sim);
     }
     box = { ...grid.box, open: scene().open };
-    sim.setState(sample(scene(), grid.nx, grid.ny, CELLS));
+    const start = sample(scene(), grid.nx, grid.ny, CELLS);
+    sim.setState(start);
+
+    present.clear();
+    present.add("gas");
+    for (let k = 5; k < start.particles!.length; k += PARTICLE_FLOATS) present.add(start.particles![k] === 1 ? "dark matter" : "stars");
     const count = sim.gravity.count;
     $("status-grid").textContent = `${grid.nx} × ${grid.ny}${count ? `  ${count} particles` : ""}`;
     moved = false;
     view = fit(canvas.clientWidth, canvas.clientHeight, box);
   }
-  applyField();
+  // Show all a scene has to offer when it has more than gas.
+  applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
   showTime();
 }
 
-$("map").onclick = () => {
-  mapName = MAP_NAMES[(MAP_NAMES.indexOf(mapName) + 1) % MAP_NAMES.length];
-  save("map", mapName);
-  applyColourMap();
+// Step to the next preset that shows something in this scene.
+$("preset").onclick = () => {
+  let next = presetIndex;
+  do {
+    next = (next + 1) % PRESETS.length;
+  } while (!COMPONENTS.some((c) => PRESETS[next].show[c] && present.has(c)));
+  applyPreset(next);
+};
+
+$("toggle-layers").onclick = () => {
+  showLayers = !showLayers;
+  showLayerState();
 };
 
 $("toggle-colourbar").onclick = () => {
   showColourbar = !showColourbar;
   save("colourbar", showColourbar ? "on" : "off");
-  applyColourbar();
+  showLayerState();
 };
 
-$("field").onclick = () => {
-  fieldIndex = (fieldIndex + 1) % FIELD_NAMES.length;
-  applyField();
+// Clicking a colourbar's map name steps that layer to the next colour map.
+$("colourbar").onclick = (e) => {
+  const component = (e.target as HTMLElement).dataset.component as Component | undefined;
+  if (!component) return;
+  const layer = layers[component];
+  layer.map = MAP_NAMES[(MAP_NAMES.indexOf(layer.map) + 1) % MAP_NAMES.length];
+  showLayerState();
 };
 
 // ponytail: cycling through scenes stands in for the preset gallery.
@@ -198,8 +322,7 @@ $("speed").onclick = () => {
   applyPlayback();
 };
 
-applyColourMap();
-applyColourbar();
+showLayerState();
 applyPlayback();
 
 // --- Viewer ----------------------------------------------------------------
@@ -312,8 +435,7 @@ async function start() {
     return;
   }
 
-  renderer = new FieldRenderer(gpu, CELLS);
-  applyColourMap();
+  renderer = new FieldRenderer(gpu);
 
   // Solver checks, run by opening the app with ?check on the address.
   if (new URLSearchParams(location.search).has("check")) {
@@ -331,9 +453,7 @@ async function start() {
     if (playing) sim!.step(STEPS_PER_FRAME * speed);
     if (count++ % 6 === 0) sim!.readClock().then(showTime);
 
-    const shown = { field: fieldIndex, range: scene().ranges[fieldName()], log: logShown(), gamma: scene().gamma };
-    const dots = { buffer: sim!.gravity.particles, count: sim!.gravity.count };
-    renderer!.draw(sim!.texture, dots, shown, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
+    renderer!.draw(layers, scene().gamma, view, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
     $("status-zoom").textContent = `zoom ×${(fitScale() / view.scale).toFixed(1)}`;
     frames++;
     if (now - since >= 500) {

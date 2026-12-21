@@ -20,4 +20,5 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Zoom | scroll wheel, trackpad pinch, two-finger pinch |
 | Pan | space + drag, middle-button drag, two-finger drag |
 | Run | `play`, `step` and speed buttons, bottom left |
-| Scene, quantity shown | `scene:` and `show:` buttons, top right |
+| Scene | `scene:` button, top right |
+| What is shown | `view:` steps through presets; `[ ] layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range |

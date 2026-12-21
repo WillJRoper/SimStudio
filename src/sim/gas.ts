@@ -34,7 +34,8 @@ export interface Start {
 export class GasSim {
   readonly gravity: Gravity;
   private textures: GPUTexture[];
-  private params: GPUBuffer;
+  /** Shared settings and clock; see `Params` in the shaders. */
+  readonly params: GPUBuffer;
   private paramsRead: GPUBuffer;
   private maxSpeed: GPUBuffer;
   private speedPipeline: GPUComputePipeline;

@@ -1,76 +1,88 @@
-import { lut, type MapName } from "./colourmaps";
+import { lut } from "./colourmaps";
 import type { Gpu } from "./gpu";
+import { COMPONENTS, PROPERTIES, type Layers } from "./layers";
 import fieldShader from "./shaders/field.wgsl?raw";
-import pointShader from "./shaders/points.wgsl?raw";
-import common from "./shaders/view_common.wgsl?raw";
-import type { Box, View } from "./view";
+import common from "./shaders/gas_common.wgsl?raw";
+import mapShader from "./shaders/maps.wgsl?raw";
+import type { GasSim } from "./sim/gas";
+import type { View } from "./view";
 
-/** What to draw: which quantity, over what range. */
-export interface Shown {
-  /** 0 density, 1 temperature, 2 speed. */
-  field: number;
-  range: [number, number];
-  /** Map the range logarithmically. */
-  log: boolean;
-  gamma: number;
-}
-
-/** Particles to draw on top of the gas. */
-export interface Dots {
-  buffer: GPUBuffer;
-  count: number;
-}
-
-/** Draws one quantity of a gas state texture through a colour map, with particles on top. */
+/**
+ * Draws a simulation as layered colour-mapped images: gas straight from its
+ * grid, stars and dark matter binned onto the same grid first.
+ */
 export class FieldRenderer {
   private fieldPipeline: GPURenderPipeline;
-  private pointPipeline: GPURenderPipeline;
   private fieldLayout: GPUBindGroupLayout;
+  private mapPipelines: Record<string, GPUComputePipeline> = {};
+  private mapLayout: GPUBindGroupLayout;
   private uniforms: GPUBuffer;
   private lutTexture: GPUTexture;
   private sampler: GPUSampler;
-  private fieldGroups = new WeakMap<GPUTexture, GPUBindGroup>();
-  private pointGroups = new WeakMap<GPUBuffer, GPUBindGroup>();
 
-  constructor(private gpu: Gpu, readonly cellsPerUnit: number) {
+  private sim?: GasSim;
+  private maps?: GPUBuffer;
+  private mapGroup?: GPUBindGroup;
+  private fieldGroups = new WeakMap<GPUTexture, GPUBindGroup>();
+
+  constructor(private gpu: Gpu) {
     const { device, format } = gpu;
+    const F = GPUShaderStage.FRAGMENT;
+    const C = GPUShaderStage.COMPUTE;
 
     // The state texture cannot be filtered, so the layout is spelled out rather than inferred.
     this.fieldLayout = device.createBindGroupLayout({
       entries: [
-        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+        { binding: 0, visibility: F, buffer: {} },
+        { binding: 1, visibility: F, texture: { sampleType: "unfilterable-float" } },
+        { binding: 2, visibility: F, texture: {} },
+        { binding: 3, visibility: F, sampler: {} },
+        { binding: 4, visibility: F, buffer: { type: "read-only-storage" } },
       ],
     });
-    const field = device.createShaderModule({ code: common + fieldShader });
+    const field = device.createShaderModule({ code: fieldShader });
     this.fieldPipeline = device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [this.fieldLayout] }),
       vertex: { module: field, entryPoint: "vs" },
       fragment: { module: field, entryPoint: "fs", targets: [{ format }] },
     });
 
-    const points = device.createShaderModule({ code: common + pointShader });
-    const over: GPUBlendComponent = { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" };
-    this.pointPipeline = device.createRenderPipeline({
-      layout: "auto",
-      vertex: { module: points, entryPoint: "vs" },
-      fragment: { module: points, entryPoint: "fs", targets: [{ format, blend: { color: over, alpha: over } }] },
-      primitive: { topology: "triangle-strip" },
+    this.mapLayout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: C, buffer: { type: "read-only-storage" } },
+        { binding: 1, visibility: C, buffer: { type: "read-only-storage" } },
+        { binding: 2, visibility: C, buffer: { type: "storage" } },
+      ],
     });
+    const maps = device.createShaderModule({ code: common + mapShader });
+    for (const entryPoint of ["clear", "bin"]) {
+      this.mapPipelines[entryPoint] = device.createComputePipeline({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [this.mapLayout] }),
+        compute: { module: maps, entryPoint },
+      });
+    }
 
-    this.uniforms = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.uniforms = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.lutTexture = device.createTexture({
-      size: [256, 1],
+      size: [256, COMPONENTS.length],
       format: "rgba8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
-    this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+    this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeV: "clamp-to-edge" });
   }
 
-  setColourMap(name: MapName) {
-    this.gpu.device.queue.writeTexture({ texture: this.lutTexture }, lut(name), {}, [256, 1]);
+  /** Point the renderer at a simulation. Call again whenever a new one is made. */
+  setSim(sim: GasSim) {
+    const { device } = this.gpu;
+    this.maps?.destroy();
+    this.sim = sim;
+    // Four values per cell; see the map shader.
+    this.maps = device.createBuffer({ size: sim.nx * sim.ny * 16, usage: GPUBufferUsage.STORAGE });
+    this.mapGroup = device.createBindGroup({
+      layout: this.mapLayout,
+      entries: [sim.params, sim.gravity.particles, this.maps].map((buffer, binding) => ({ binding, resource: { buffer } })),
+    });
+    this.fieldGroups = new WeakMap();
   }
 
   private fieldGroup(state: GPUTexture): GPUBindGroup {
@@ -83,6 +95,7 @@ export class FieldRenderer {
           { binding: 1, resource: state.createView() },
           { binding: 2, resource: this.lutTexture.createView() },
           { binding: 3, resource: this.sampler },
+          { binding: 4, resource: { buffer: this.maps! } },
         ],
       });
       this.fieldGroups.set(state, group);
@@ -90,47 +103,44 @@ export class FieldRenderer {
     return group;
   }
 
-  private pointGroup(buffer: GPUBuffer): GPUBindGroup {
-    let group = this.pointGroups.get(buffer);
-    if (!group) {
-      group = this.gpu.device.createBindGroup({
-        layout: this.pointPipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.uniforms } },
-          { binding: 1, resource: { buffer } },
-        ],
-      });
-      this.pointGroups.set(buffer, group);
-    }
-    return group;
-  }
-
   /** Draw to the canvas. `dpr` converts the view's CSS pixels to device pixels. */
-  draw(state: GPUTexture, dots: Dots, shown: Shown, view: View, box: Box, width: number, height: number, dpr: number) {
+  draw(layers: Layers, gamma: number, view: View, width: number, height: number, dpr: number) {
+    const sim = this.sim;
+    if (!sim) return;
     const { device, context } = this.gpu;
-    const [lo, hi] = shown.log ? shown.range.map(Math.log10) : shown.range;
-    device.queue.writeBuffer(
-      this.uniforms,
-      0,
-      new Float32Array([
-        view.cx, view.cy, view.scale / dpr, lo,
-        width, height, hi, this.cellsPerUnit,
-        shown.gamma, shown.field, shown.log ? 1 : 0, 1.25 * dpr,
-        box.lx, box.ly, 0, 0,
-      ]),
+
+    const uniforms = [view.cx, view.cy, view.scale / dpr, sim.cellsPerUnit, width, height, gamma, 0];
+    for (const component of COMPONENTS) {
+      const layer = layers[component];
+      const [lo, hi] = layer.log ? layer.range.map(Math.log10) : layer.range;
+      uniforms.push(layer.visible ? PROPERTIES[component].indexOf(layer.property) : -1, lo, hi, layer.log ? 1 : 0);
+    }
+    device.queue.writeBuffer(this.uniforms, 0, new Float32Array(uniforms));
+    device.queue.writeTexture(
+      { texture: this.lutTexture },
+      lut(COMPONENTS.map((c) => layers[c].map)),
+      { bytesPerRow: 256 * 4 },
+      [256, COMPONENTS.length],
     );
+
     const encoder = device.createCommandEncoder();
+    if (layers.stars.visible || layers["dark matter"].visible) {
+      const pass = encoder.beginComputePass();
+      pass.setBindGroup(0, this.mapGroup!);
+      pass.setPipeline(this.mapPipelines.clear);
+      pass.dispatchWorkgroups(Math.ceil((sim.nx * sim.ny) / 64));
+      if (sim.gravity.count > 0) {
+        pass.setPipeline(this.mapPipelines.bin);
+        pass.dispatchWorkgroups(Math.ceil(sim.gravity.count / 64));
+      }
+      pass.end();
+    }
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }],
     });
     pass.setPipeline(this.fieldPipeline);
-    pass.setBindGroup(0, this.fieldGroup(state));
+    pass.setBindGroup(0, this.fieldGroup(sim.texture));
     pass.draw(3);
-    if (dots.count > 0) {
-      pass.setPipeline(this.pointPipeline);
-      pass.setBindGroup(0, this.pointGroup(dots.buffer));
-      pass.draw(4, dots.count);
-    }
     pass.end();
     device.queue.submit([encoder.finish()]);
   }
