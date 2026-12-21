@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SimStudio</title>
+  </head>
+  <body>
+    <header class="topbar">
+      <span id="logo" class="logo" aria-hidden="true"></span>
+      <span class="wordmark">SimStudio</span>
+      <span class="spacer"></span>
+      <button id="toggle-colourbar" class="text-button"></button>
+      <button id="theme" class="text-button" aria-label="Switch between dark and light theme"></button>
+    </header>
+
+    <main>
+      <aside class="tools">
+        <div id="tool-grid" class="tool-grid" role="radiogroup" aria-label="Tools"></div>
+      </aside>
+
+      <div class="stage">
+        <canvas id="canvas"></canvas>
+        <div id="colourbar" class="panel colourbar">
+          <button id="map" class="text-button" aria-label="Change colour map"></button>
+          <div class="colourbar-body">
+            <div id="colourbar-bar" class="colourbar-bar"></div>
+            <div id="colourbar-ticks" class="colourbar-ticks"></div>
+          </div>
+          <div>test density</div>
+        </div>
+        <div id="unsupported" class="panel unsupported" hidden></div>
+      </div>
+    </main>
+
+    <footer class="status">
+      <span id="status-xy"></span>
+      <span id="status-zoom"></span>
+      <span class="spacer"></span>
+      <span id="status-grid"></span>
+      <span id="status-fps"></span>
+    </footer>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
