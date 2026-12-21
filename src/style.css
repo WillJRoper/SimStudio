@@ -77,6 +77,16 @@ input:focus-visible {
   border-bottom: 1px solid var(--ink);
 }
 
+.links {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.menu {
+  display: none;
+}
+
 .logo {
   display: flex;
   width: 34px;
@@ -286,4 +296,172 @@ main {
 
 [hidden] {
   display: none !important;
+}
+
+/* Touch screens: finger-sized targets. Sizes are DESIGN.md's tablet column. */
+@media (pointer: coarse) {
+  .tools {
+    width: 152px;
+  }
+
+  .tool {
+    height: 58px;
+  }
+
+  .status {
+    height: 64px;
+  }
+
+  .word-button,
+  .text-button {
+    height: 44px;
+  }
+
+  .word-button {
+    padding: 0 16px;
+  }
+
+  .layers .text-button,
+  .layers select,
+  .layers input {
+    height: 36px;
+  }
+}
+
+/* Phones: DESIGN.md's phone column. */
+@media (max-width: 640px) {
+  .topbar {
+    position: relative;
+    height: 52px;
+    padding: 0 12px;
+  }
+
+  .menu {
+    display: block;
+    height: 44px;
+  }
+
+  /* The links drop down from the top bar, over the canvas. */
+  .links {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 2;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 4px 12px;
+    border: 1px solid var(--ink);
+    border-right: 0;
+    background: var(--panel);
+  }
+
+  .links.open {
+    display: flex;
+  }
+
+  .links .text-button {
+    height: 44px;
+    text-align: left;
+  }
+
+  /* Tools become one scrolling row under the canvas. */
+  main {
+    flex-direction: column;
+  }
+
+  .tools {
+    order: 1;
+    width: auto;
+    padding: 8px;
+    border-right: 0;
+    border-top: 1px solid var(--ink);
+    overflow: auto hidden;
+  }
+
+  .tool-grid {
+    display: flex;
+  }
+
+  .tool {
+    flex: none;
+    width: 48px;
+    height: 48px;
+  }
+
+  .stage {
+    min-height: 0;
+    margin: 8px;
+  }
+
+  .status {
+    height: 64px;
+    padding: 0 12px;
+  }
+
+  .word-button {
+    height: 44px;
+    padding: 0 16px;
+  }
+
+  #status-xy,
+  #status-zoom,
+  #status-grid,
+  #status-fps {
+    display: none;
+  }
+
+  .colourbar {
+    top: 8px;
+    right: 8px;
+    gap: 10px;
+  }
+
+  .colourbar-body {
+    height: 120px;
+  }
+
+  /* The layers panel becomes a sheet along the bottom of the canvas, two lines a layer. */
+  .layers {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-width: none;
+    border-width: 1px 0 0;
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-between;
+    gap: 2px 8px;
+  }
+
+  .layers .head {
+    display: none;
+  }
+
+  .layers .layer-name {
+    grid-column: 1 / span 2;
+  }
+
+  /* A hidden layer keeps only its name, to save the canvas. */
+  .layers .off {
+    display: none;
+  }
+
+  .layers .text-button,
+  .layers select,
+  .layers input {
+    height: 32px;
+  }
+
+  .layers .layer-name:not(:first-of-type) {
+    margin-top: 6px;
+  }
+}
+
+/* Short windows, such as a phone on its side: a colourbar that fits. */
+@media (max-height: 480px) {
+  .colourbar-body {
+    height: 110px;
+  }
 }

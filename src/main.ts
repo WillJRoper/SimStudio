@@ -13,8 +13,11 @@ import { PARTICLE_FLOATS } from "./sim/gravity";
 import { sample, SCENES } from "./sim/scenes";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
 
+/** Phone-sized windows get the phone layout (see style.css) and a lighter simulation. */
+const PHONE = Math.min(innerWidth, innerHeight) <= 640;
+
 /** Grid cells along the longer side of the box. */
-const CELLS = 512;
+const CELLS = PHONE ? 256 : 512;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -87,7 +90,8 @@ showActiveTool();
 
 // --- What is shown ---------------------------------------------------------
 
-let showColourbar = saved("colourbar") !== "off";
+// A phone has no room to spare, so there the colourbar starts hidden.
+let showColourbar = (saved("colourbar") ?? (PHONE ? "off" : "on")) !== "off";
 let showLayers = false;
 let sceneIndex = Math.max(0, SCENES.findIndex((s) => s.name === saved("scene")));
 /** Index into PRESETS, or -1 once the layers have been changed by hand. */
@@ -149,7 +153,7 @@ const layerRows = new Map<Component, { sync(): void }>();
       showLayerState();
     };
     const visible = document.createElement("button");
-    visible.className = "text-button";
+    visible.className = "text-button layer-name";
     visible.onclick = () => {
       layer.visible = !layer.visible;
       changed();
@@ -280,6 +284,17 @@ $("preset").onclick = () => {
   } while (!COMPONENTS.some((c) => PRESETS[next].show[c] && present.has(c)));
   applyPreset(next);
 };
+
+// On a phone the top bar's links sit behind the menu button.
+$("menu").onclick = () => {
+  const open = $("links").classList.toggle("open");
+  $("menu").setAttribute("aria-expanded", String(open));
+};
+addEventListener("pointerdown", (e) => {
+  if ((e.target as Element).closest(".topbar")) return;
+  $("links").classList.remove("open");
+  $("menu").setAttribute("aria-expanded", "false");
+});
 
 $("toggle-layers").onclick = () => {
   showLayers = !showLayers;
