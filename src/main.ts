@@ -5,13 +5,17 @@ import icons from "../design/icons.json";
 import logoSvg from "../design/logo.svg?raw";
 import { cssGradient, MAP_NAMES, type MapName } from "./colourmaps";
 import { initGpu, type Gpu } from "./gpu";
-import { COMPONENTS, defaultRange, PRESETS, PROPERTIES, startingLayers, type Component } from "./layers";
+import { COMPONENTS, defaultRange, PRESETS, startingLayers, type Component } from "./layers";
 import { FieldRenderer } from "./render";
 import { runChecks } from "./sim/check";
 import { GasSim, PLAIN, type Physics } from "./sim/gas";
 import { MAX_PARTICLES, PARTICLE_FLOATS } from "./sim/gravity";
 import { sample, SCENES } from "./sim/scenes";
 import { fillGas, fillParticles, flood, MATERIALS, PARTICLE_MASS, scatter, stamp, STAMPS, type Material, type Stamp } from "./tools";
+import { $, save, saved } from "./ui/dom";
+import { layersPanel } from "./ui/layers";
+import { physicsPanel } from "./ui/physics";
+import { logSlider, short } from "./ui/slider";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
 
 /** Phone-sized windows get the phone layout (see style.css) and a lighter simulation. */
@@ -26,25 +30,6 @@ let limitKept = false;
 
 /** Grid cells along the longer side of the box. */
 const CELLS = PHONE ? 256 : 512;
-
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-
-/** Read a saved preference; storage can be unavailable in private modes. */
-function saved(key: string): string | null {
-  try {
-    return localStorage.getItem(`simstudio.${key}`);
-  } catch {
-    return null;
-  }
-}
-
-function save(key: string, value: string) {
-  try {
-    localStorage.setItem(`simstudio.${key}`, value);
-  } catch {
-    // Nothing to do: the preference just will not persist.
-  }
-}
 
 // --- Theme -----------------------------------------------------------------
 
@@ -75,6 +60,8 @@ $("logo").innerHTML = logoSvg
 
 /** Tools that work so far; the rest arrive with the editing stage. */
 const WORKING = ["Pencil", "Spray", "Bucket", "Eraser", "Eyedropper", "Stamp"];
+/** The key that picks each tool. */
+const KEYS: Record<string, string> = { Pencil: "p", Spray: "s", Bucket: "b", Eraser: "e", Eyedropper: "i", Stamp: "t" };
 let activeTool = icons.findIndex((icon) => icon.name === "Spray");
 const tool = () => icons[activeTool].name;
 const toolGrid = $("tool-grid");
@@ -84,7 +71,8 @@ icons.forEach((icon, i) => {
   button.className = "tool";
   button.setAttribute("role", "radio");
   button.disabled = !WORKING.includes(icon.name);
-  button.title = `${icon.name}: ${icon.does}${button.disabled ? " (not built yet)" : ""}`;
+  const key = KEYS[icon.name];
+  button.title = `${icon.name}${key ? ` (${key})` : ""}: ${icon.does}${button.disabled ? " (not built yet)" : ""}`;
   button.setAttribute("aria-label", button.title);
   button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon.path}"/></svg>`;
   button.onclick = () => {
@@ -136,92 +124,16 @@ function applyPreset(index: number) {
   showLayerState();
 }
 
-// The layers panel: one row per component, built once and kept in step with `layers`.
-const layerRows = new Map<Component, { sync(): void }>();
-{
-  const panel = $("layers");
-  for (const title of ["layer", "shows", "colour map", "scale", "from", "to", ""]) {
-    const head = document.createElement("span");
-    head.className = "head";
-    head.textContent = title;
-    panel.append(head);
-  }
-  const select = (options: readonly string[], label: string) => {
-    const el = document.createElement("select");
-    el.setAttribute("aria-label", label);
-    for (const option of options) el.add(new Option(option));
-    return el;
-  };
-  for (const component of COMPONENTS) {
-    const layer = layers[component];
-    const changed = () => {
-      presetIndex = -1;
-      showLayerState();
-    };
-    const visible = document.createElement("button");
-    visible.className = "text-button layer-name";
-    visible.onclick = () => {
-      layer.visible = !layer.visible;
-      changed();
-    };
-    const property = select(PROPERTIES[component], `${component}: property shown`);
-    property.onchange = () => {
-      layer.property = property.value;
-      resetRange(component);
-      changed();
-    };
-    const map = select(MAP_NAMES, `${component}: colour map`);
-    map.onchange = () => {
-      layer.map = map.value as MapName;
-      changed();
-    };
-    const scale = document.createElement("button");
-    scale.className = "text-button";
-    scale.onclick = () => {
-      // A logarithmic scale cannot start at or below zero.
-      if (!layer.log && layer.range[0] <= 0) layer.range[0] = layer.range[1] / 1000;
-      layer.log = !layer.log;
-      changed();
-    };
-    const bounds = [0, 1].map((side) => {
-      const input = document.createElement("input");
-      input.type = "number";
-      input.step = "any";
-      input.setAttribute("aria-label", `${component}: ${side ? "top" : "bottom"} of range`);
-      input.onchange = () => {
-        const value = Number(input.value);
-        if (Number.isFinite(value) && (!layer.log || value > 0)) layer.range[side] = value;
-        changed();
-      };
-      return input;
-    });
-    const reset = document.createElement("button");
-    reset.className = "text-button";
-    reset.textContent = "reset";
-    reset.onclick = () => {
-      resetRange(component);
-      changed();
-    };
-    const cells = [visible, property, map, scale, ...bounds, reset];
-    panel.append(...cells);
-    layerRows.set(component, {
-      sync() {
-        visible.textContent = `${layer.visible ? "[x]" : "[ ]"} ${component}`;
-        property.value = layer.property;
-        map.value = layer.map;
-        scale.textContent = layer.log ? "log" : "linear";
-        bounds.forEach((input, side) => (input.value = String(Number(layer.range[side].toPrecision(4)))));
-        cells.slice(1).forEach((cell) => cell.classList.toggle("off", !layer.visible));
-      },
-    });
-  }
-}
+const showLayerRows = layersPanel($("layers"), layers, resetRange, () => {
+  presetIndex = -1;
+  showLayerState();
+});
 
 /** Bring every control and the colourbars in step with `layers`. */
 function showLayerState() {
   $("preset").textContent = `view:${presetIndex < 0 ? "custom" : PRESETS[presetIndex].name}`;
   for (const component of COMPONENTS) save(`map.${component}`, layers[component].map);
-  layerRows.forEach((row) => row.sync());
+  showLayerRows();
 
   // One colourbar per visible layer.
   const bars = COMPONENTS.filter((c) => layers[c].visible).map((component) => {
@@ -365,6 +277,8 @@ const STEPS_PER_SECOND = 240;
 const MOST_STEPS = 16;
 // One solver step is too short to see, so the step button takes about a tenth of a second of play.
 const STEPS_PER_PRESS = 24;
+// A time step this small gets flagged in the status bar; quiet scenes sit near 1e-4.
+const SMALL_STEP = 2e-5;
 let playing = false;
 let speed = 1;
 
@@ -377,6 +291,8 @@ function showTime() {
   // The time step is shown too: when it shrinks, the clock crawls, and this says why.
   $("status-time").textContent = `t = ${(sim?.time ?? 0).toFixed(3)}`;
   $("status-step").textContent = sim?.dt ? `Δt = ${sim.dt.toExponential(1)}` : "";
+  // Far below a quiet scene's step, something is very fast or very hot.
+  $("status-step").classList.toggle("warn", (sim?.dt ?? 1) < SMALL_STEP);
 }
 
 $("play").onclick = () => {
@@ -438,17 +354,30 @@ canvas.addEventListener(
 
 // Pan with space + drag, middle-button drag, or two fingers. Two fingers also pinch-zoom.
 let spaceHeld = false;
+// Tapping space without dragging plays or pauses. Letters pick tools, "." steps.
+let spacePanned = false;
 addEventListener("keydown", (e) => {
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
+  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === "Space" && !(e.target instanceof HTMLButtonElement)) {
+    if (!spaceHeld) spacePanned = false;
     spaceHeld = true;
     canvas.classList.add("grab");
     e.preventDefault();
+  } else if (e.key === ".") {
+    $("step").click();
+  } else if (!e.repeat) {
+    const picked = icons.findIndex((icon) => KEYS[icon.name] === e.key.toLowerCase());
+    if (picked < 0) return;
+    activeTool = picked;
+    showPainting();
   }
 });
 addEventListener("keyup", (e) => {
-  if (e.code === "Space") {
+  if (e.code === "Space" && spaceHeld) {
     spaceHeld = false;
     canvas.classList.remove("grab");
+    if (!spacePanned) $("play").click();
   }
 });
 
@@ -459,6 +388,7 @@ canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, local(e));
   dragging = e.pointerType === "touch" ? pointers.size === 2 : e.button === 1 || (e.button === 0 && spaceHeld);
+  if (spaceHeld) spacePanned = true;
   // One finger, or the main button, paints. A second finger turns the stroke into a pan.
   hover = local(e);
   if (e.pointerType === "touch" ? pointers.size === 1 : e.button === 0 && !spaceHeld) beginStroke(hover);
@@ -536,39 +466,6 @@ const SLIDERS = [
   { key: "mass", label: "mass", min: 0.001, max: 1, tools: ["Pencil", "Spray", "Bucket"] },
 ] as const;
 
-/** A labelled slider on a log scale between its ends: its row, and a function that brings it up to date. */
-function logSlider(label: string, min: number, max: number, get: () => number, set: (value: number) => void) {
-  const row = document.createElement("div");
-  row.className = "option";
-  const head = document.createElement("label");
-  const input = document.createElement("input");
-  input.type = "range";
-  input.min = "0";
-  input.max = "1";
-  input.step = "0.005";
-  input.setAttribute("aria-label", label);
-  const span = Math.log(max / min);
-  input.oninput = () => set(min * Math.exp(Number(input.value) * span));
-  // The same value as a number, for typing an exact one.
-  const typed = document.createElement("input");
-  typed.type = "number";
-  typed.min = String(min);
-  typed.max = String(max);
-  typed.step = "any";
-  typed.onchange = () => {
-    const value = Number(typed.value);
-    if (value > 0) set(Math.min(max, Math.max(min, value)));
-    show();
-  };
-  head.append(label, typed);
-  row.append(head, input);
-  const show = () => {
-    if (document.activeElement !== typed) typed.value = short(get());
-    input.value = String(Math.log(get() / min) / span);
-  };
-  return { row, show };
-}
-const short = (value: number) => (value < 10 ? String(Number(value.toPrecision(2))) : String(Math.round(value)));
 const optionRows: { show(): void }[] = [];
 {
   const swatches = $("materials");
@@ -858,136 +755,29 @@ function showRing() {
 
 let physics: Physics = PLAIN;
 let showPhysics = false;
-let physicsTab = 0;
-const physicsShown: (() => void)[] = [];
+
+const showPhysicsTabs = physicsPanel(
+  $("physics"),
+  () => physics,
+  (changed) => {
+    physics = { ...physics, ...changed };
+    sim?.setPhysics(physics);
+    showPhysicsState();
+  },
+);
 
 /** Bring the physics panel in step with the settings. */
 function showPhysicsState() {
   $("physics").hidden = !showPhysics;
   $("toggle-physics").textContent = `${showPhysics ? "[x]" : "[ ]"} physics`;
-  physicsShown.forEach((show) => show());
-}
-
-{
-  type Strength = { [K in keyof Physics]: Physics[K] extends number ? K : never }[keyof Physics];
-  const change = (changed: Partial<Physics>) => {
-    physics = { ...physics, ...changed };
-    sim?.setPhysics(physics);
-    showPhysicsState();
-  };
-  const tick = (on: boolean) => (on ? "[x]" : "[ ]");
-  const next = <T>(all: readonly T[], now: T) => all[(all.indexOf(now) + 1) % all.length];
-
-  // One tab per process: what it is, its switch if it has one, and its
-  // strengths as [label, lowest, highest, setting].
-  const TABS: { name: string; about: string; label?: () => string; press?: () => Partial<Physics>; on: () => boolean; sliders: [string, number, number, Strength][] }[] = [
-    {
-      name: "gravity",
-      about: "Everything pulls on everything else: gas, stars, dark matter and black holes.",
-      label: () => `${tick(physics.gravity)} gravity`,
-      press: () => ({ gravity: !physics.gravity }),
-      on: () => physics.gravity,
-      sliders: [["strength", 0.1, 10, "strength"]],
-    },
-    {
-      name: "fluid",
-      about: "Gas flows, pushes back when squeezed and makes shocks. Switched off, it stays put and only its pull is felt. Stiffer gas heats up more when squeezed.",
-      label: () => `${tick(physics.hydro)} gas moves`,
-      press: () => ({ hydro: !physics.hydro }),
-      on: () => physics.hydro,
-      sliders: [["stiffness", 1.05, 2, "gamma"]],
-    },
-    {
-      name: "cooling",
-      about: "Gas glows its heat away, fastest where it is dense, until it reaches the coldest temperature allowed. Cold gas cannot hold itself up, so it collapses.",
-      label: () => `${tick(physics.cooling)} cooling`,
-      press: () => ({ cooling: !physics.cooling }),
-      on: () => physics.cooling,
-      sliders: [
-        ["rate", 0.1, 1000, "rate"],
-        ["coldest", 0.001, 1, "floor"],
-      ],
-    },
-    {
-      name: "stars",
-      about: "Dense gas that is flowing together turns into stars, a share of it each time it could have fallen in on itself. Or it makes sinks: single objects that go on swallowing gas, as black holes do. Needs gravity.",
-      label: () => `forming:${physics.forming}`,
-      press: () => ({ forming: next(["nothing", "stars", "sinks"] as const, physics.forming) }),
-      on: () => physics.forming !== "nothing",
-      sliders: [
-        ["above density", 0.1, 1000, "dense"],
-        ["share", 0.01, 1, "efficiency"],
-        ["star mass", 1e-5, 1e-3, "starMass"],
-      ],
-    },
-    {
-      name: "black holes",
-      about: "Black holes and sinks swallow the gas within their reach, faster the heavier they are and the colder the gas. Paint one with the black hole swatch.",
-      label: () => `${tick(physics.accretion)} swallow gas`,
-      press: () => ({ accretion: !physics.accretion }),
-      on: () => physics.accretion,
-      sliders: [
-        ["appetite", 0.1, 10, "appetite"],
-        ["reach in cells", 1, 3, "reach"],
-      ],
-    },
-    {
-      name: "feedback",
-      about: "New stars, and black holes as they feed, give energy back to the gas around them: as heat, or as a kick outwards. Enough of it blows a cloud apart.",
-      label: () => `feedback:${physics.feedback}`,
-      press: () => ({ feedback: next(["off", "heat", "kick"] as const, physics.feedback) }),
-      on: () => physics.feedback !== "off",
-      sliders: [
-        ["from stars", 0.1, 100, "energy"],
-        ["from black holes", 0.1, 100, "sinkEnergy"],
-        ["given out over", 0.005, 0.5, "burn"],
-      ],
-    },
-  ];
-
-  const panel = $("physics");
-  const tabs = document.createElement("div");
-  tabs.className = "tabs";
-  tabs.setAttribute("role", "tablist");
-  panel.append(tabs);
-  TABS.forEach((tab, i) => {
-    const pick = document.createElement("button");
-    pick.className = "text-button";
-    pick.setAttribute("role", "tab");
-    pick.textContent = tab.name;
-    pick.onclick = () => {
-      physicsTab = i;
-      showPhysicsState();
-    };
-    tabs.append(pick);
-
-    const body = document.createElement("div");
-    body.className = "tab-body";
-    const about = document.createElement("p");
-    about.textContent = tab.about;
-    const press = document.createElement("button");
-    press.className = "text-button";
-    press.onclick = () => change(tab.press!());
-    const sliders = tab.sliders.map(([name, min, max, key]) => logSlider(name, min, max, () => physics[key], (value) => change({ [key]: value })));
-    body.append(about, press, ...sliders.map((slider) => slider.row));
-    panel.append(body);
-
-    physicsShown.push(() => {
-      pick.setAttribute("aria-selected", String(i === physicsTab));
-      // A dot marks the processes that are switched on.
-      pick.textContent = `${tab.name}${tab.on() ? "•" : ""}`;
-      body.hidden = i !== physicsTab;
-      press.textContent = tab.label!();
-      for (const slider of sliders) {
-        slider.row.classList.toggle("off", !tab.on());
-        slider.show();
-      }
-    });
-  });
+  showPhysicsTabs();
 }
 
 // Everything the panels draw from now exists.
 showLayerState();
+
+// Every labelled control gets its label as a tooltip, unless it has its own.
+for (const el of document.querySelectorAll<HTMLElement>("[aria-label]")) el.title ||= el.getAttribute("aria-label")!;
 
 // --- Start -----------------------------------------------------------------
 

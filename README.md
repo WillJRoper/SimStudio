@@ -19,6 +19,7 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 |---|---|
 | Zoom | scroll wheel, trackpad pinch, two-finger pinch |
 | Pan | space + drag, middle-button drag, two-finger drag |
+| Keys | space plays or pauses, `.` steps, `p` `s` `b` `e` `i` `t` pick pencil, spray, bucket, eraser, eyedropper, stamp |
 | Run | `play`, `step` (a short burst) and speed buttons, bottom left. The status bar shows the time and the solver's time step: fast or hot gas shrinks the step and the clock slows |
 | Paint | drag on the canvas with the main button or one finger; `blank canvas` is the scene to start from |
 | Tool, material, options | tool column: tool grid, then swatches (gas, stars, dark matter, black hole), then the tool's settings |

@@ -1,0 +1,86 @@
+// The layers panel: one row per component, built once and kept in step with the layers.
+
+import { MAP_NAMES, type MapName } from "../colourmaps";
+import { COMPONENTS, PROPERTIES, type Component, type Layers } from "../layers";
+
+/**
+ * Build the panel inside `panel`. `resetRange` puts a layer's range back to
+ * its default and `changed` is called after every edit. Returns a function
+ * that brings the rows up to date with `layers`.
+ */
+export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (component: Component) => void, changed: () => void): () => void {
+  const rows: (() => void)[] = [];
+  for (const title of ["layer", "shows", "colour map", "scale", "from", "to", ""]) {
+    const head = document.createElement("span");
+    head.className = "head";
+    head.textContent = title;
+    panel.append(head);
+  }
+  const select = (options: readonly string[], label: string) => {
+    const el = document.createElement("select");
+    el.setAttribute("aria-label", label);
+    for (const option of options) el.add(new Option(option));
+    return el;
+  };
+  for (const component of COMPONENTS) {
+    const layer = layers[component];
+    const visible = document.createElement("button");
+    visible.className = "text-button layer-name";
+    visible.title = `Show or hide ${component}`;
+    visible.onclick = () => {
+      layer.visible = !layer.visible;
+      changed();
+    };
+    const property = select(PROPERTIES[component], `${component}: property shown`);
+    property.onchange = () => {
+      layer.property = property.value;
+      resetRange(component);
+      changed();
+    };
+    const map = select(MAP_NAMES, `${component}: colour map`);
+    map.onchange = () => {
+      layer.map = map.value as MapName;
+      changed();
+    };
+    const scale = document.createElement("button");
+    scale.className = "text-button";
+    scale.title = "Switch between a logarithmic and a linear scale";
+    scale.onclick = () => {
+      // A logarithmic scale cannot start at or below zero.
+      if (!layer.log && layer.range[0] <= 0) layer.range[0] = layer.range[1] / 1000;
+      layer.log = !layer.log;
+      changed();
+    };
+    const bounds = [0, 1].map((side) => {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.step = "any";
+      input.setAttribute("aria-label", `${component}: ${side ? "top" : "bottom"} of range`);
+      input.onchange = () => {
+        const value = Number(input.value);
+        if (Number.isFinite(value) && (!layer.log || value > 0)) layer.range[side] = value;
+        changed();
+      };
+      return input;
+    });
+    const reset = document.createElement("button");
+    reset.className = "text-button";
+    reset.textContent = "reset";
+    reset.title = "Put the range back to the scene's default";
+    reset.onclick = () => {
+      resetRange(component);
+      changed();
+    };
+    const cells = [visible, property, map, scale, ...bounds, reset];
+    panel.append(...cells);
+    rows.push(() => {
+      visible.textContent = `${layer.visible ? "[x]" : "[ ]"} ${component}`;
+      property.value = layer.property;
+      map.value = layer.map;
+      scale.textContent = layer.log ? "log" : "linear";
+      bounds.forEach((input, side) => (input.value = String(Number(layer.range[side].toPrecision(4)))));
+      cells.slice(1).forEach((cell) => cell.classList.toggle("off", !layer.visible));
+    });
+  }
+  return () => rows.forEach((row) => row());
+}

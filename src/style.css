@@ -707,11 +707,16 @@ main {
 
 /* The tool column is narrow, so its typed values are too. */
 .options input[type="number"] {
-  width: 42px;
+  width: 52px;
 }
 
 /* The panels that open over the canvas sit above the colourbar. */
 .layers,
 .physics {
   z-index: 1;
+}
+
+/* A time step small enough to stall the clock. */
+#status-step.warn {
+  color: var(--coral);
 }
