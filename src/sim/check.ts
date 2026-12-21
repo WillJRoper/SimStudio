@@ -166,7 +166,7 @@ async function starFormation(sim: GasSim, forming: Physics["forming"]): Promise<
     return { sum, formed: particles.length / PARTICLE_FLOATS };
   };
   sim.setState(sample(scene, N, N, N));
-  sim.setPhysics({ ...PLAIN, gravity: true, cooling: true, forming, efficiency: 0.5, feedback: "heat" });
+  sim.setPhysics({ ...PLAIN, gamma: scene.gamma, gravity: true, cooling: true, forming, efficiency: 0.5, feedback: "heat" });
   const before = await mass();
   sim.runUntil(0.25);
   for (let i = 0; i < 12; i++) {

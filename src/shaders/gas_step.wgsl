@@ -210,14 +210,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // takes, more slowly the hotter it is, as in Bondi accretion. The cell leaves
   // what it gave for the sink to collect.
   let claim = bitcast<f32>(atomicLoad(&trade[TRADE * k + 3u]));
-  let reach = REACH / params.n;
+  let reach = params.reach / params.n;
   if (claim != 0.0) {
     var given = vec3f(0.0);
     // In two dimensions the orbital speed round a mass is the same at every distance.
     let orbit = 2.0 * G * (-claim + rho * PI * reach * reach);
-    if (claim < 0.0) {
+    if (claim < 0.0 && params.appetite > 0.0) {
       let sound = g * (g - 1.0) * heat / rho;
-      let share = 1.0 - exp(-params.dt * sqrt(orbit) / reach * pow(orbit / (orbit + sound), 1.5));
+      let share = 1.0 - exp(-params.dt * params.appetite * sqrt(orbit) / reach * pow(orbit / (orbit + sound), 1.5));
       given = share * area * vec3f(rho, mom);
       rho *= 1.0 - share;
       mom *= 1.0 - share;

@@ -7,7 +7,8 @@ import { BORN_ROOM, common, Gravity, GRID_MULTIPLE, MAX_PARTICLES, PARTICLE_FLOA
 
 const WORKGROUP = 8;
 // Places in `Params`, counted in floats; see the shaders.
-const PARAMS_FLOATS = 24;
+const PARAMS_FLOATS = 28;
+const GAMMA = 2;
 const T_END = 4;
 const GRAVITY = 7;
 const COUNT = 9;
@@ -23,6 +24,8 @@ export interface Physics {
   strength: number;
   /** Whether the gas moves. Off, it stays as it is and only its pull is felt. */
   hydro: boolean;
+  /** Adiabatic index: how hard the gas pushes back when squeezed. */
+  gamma: number;
   cooling: boolean;
   /** How fast gas cools: the rate goes as this times density squared times the square root of temperature. */
   rate: number;
@@ -38,8 +41,18 @@ export interface Physics {
   starMass: number;
   /** How new stars, and sinks as they grow, give energy back to the gas: as heat or as an outward push. */
   feedback: "off" | "heat" | "kick";
-  /** Energy given back per unit mass. */
+  /** Energy given back per unit mass of new star. */
   energy: number;
+  /** Energy given back per unit mass a sink swallows. */
+  sinkEnergy: number;
+  /** Time over which a new star gives its energy out. */
+  burn: number;
+  /** Whether sinks, black holes among them, swallow gas. */
+  accretion: boolean;
+  /** How fast they swallow it, as a multiple of the orbital rate at their reach. */
+  appetite: number;
+  /** How far they reach for it, in cells; at most 3. */
+  reach: number;
 }
 
 /** Gas and nothing else. */
@@ -47,6 +60,7 @@ export const PLAIN: Physics = {
   gravity: false,
   strength: 1,
   hydro: true,
+  gamma: 5 / 3,
   cooling: false,
   rate: 10,
   floor: 0.01,
@@ -56,6 +70,11 @@ export const PLAIN: Physics = {
   starMass: 5e-5,
   feedback: "off",
   energy: 20,
+  sinkEnergy: 20,
+  burn: 0.05,
+  accretion: true,
+  appetite: 1,
+  reach: 2.5,
 };
 
 /** One segment of a brush stroke, in box coordinates. */
@@ -118,6 +137,8 @@ export class GasSim {
 
   /** Simulation time as of the last clock read-back. */
   time = 0;
+  /** The time step then in use. */
+  dt = 0;
 
   /** `cellsPerUnit` sets the cell size: the box is nx / cellsPerUnit by ny / cellsPerUnit. */
   constructor(private gpu: Gpu, readonly nx: number, readonly ny: number, readonly cellsPerUnit: number) {
@@ -287,21 +308,25 @@ export class GasSim {
     device.queue.writeBuffer(this.params, 0, params);
     device.queue.writeBuffer(this.maxSpeed, 0, new Uint32Array(2));
     this.time = 0;
+    this.dt = 0;
     this.physics = PLAIN;
-    this.setPhysics({ ...PLAIN, gravity: gravity > 0, strength: gravity || 1 });
+    this.setPhysics({ ...PLAIN, gamma, gravity: gravity > 0, strength: gravity || 1 });
   }
 
   /** Switch physics on and off and set its strengths. `setState` leaves only gravity on. */
   setPhysics(physics: Physics) {
     const { device } = this.gpu;
     const { strength, rate, floor, forming, dense, efficiency, starMass, feedback, energy } = physics;
+    const fed = feedback === "off" ? 0 : 1;
+    device.queue.writeBuffer(this.params, GAMMA * 4, new Float32Array([physics.gamma]));
     device.queue.writeBuffer(this.params, GRAVITY * 4, new Float32Array([physics.gravity ? 4 * Math.PI * strength : 0]));
     device.queue.writeBuffer(
       this.params,
       COOLING * 4,
       new Float32Array([
         physics.cooling ? rate : 0, floor, ["nothing", "stars", "sinks"].indexOf(forming), dense,
-        efficiency, starMass, feedback === "off" ? 0 : energy, feedback === "kick" ? 1 : 0,
+        efficiency, starMass, fed * energy, feedback === "kick" ? 1 : 0,
+        physics.burn, physics.reach, physics.accretion ? physics.appetite : 0, fed * physics.sinkEnergy,
       ]),
     );
     this.gravity.forming = forming !== "nothing";
@@ -470,6 +495,7 @@ export class GasSim {
     device.queue.submit([encoder.finish()]);
     await this.paramsRead.mapAsync(GPUMapMode.READ);
     const params = new Float32Array(this.paramsRead.getMappedRange());
+    this.dt = params[0];
     this.time = params[1];
     const born = params[BORN];
     this.paramsRead.unmap();

@@ -25,6 +25,10 @@ struct Params {
   starMass: f32,    // mass of a new star
   feedback: f32,    // energy given back per unit mass of new star; zero switches it off
   kick: f32,        // 1 to give it back as an outward push rather than as heat
+  burn: f32,        // time over which a new star gives out its feedback energy
+  reach: f32,       // how far a sink reaches for gas, in cells; no more than REACH_CELLS
+  appetite: f32,    // how fast sinks swallow gas, as a multiple of the orbital rate; zero stops them
+  sinkFeedback: f32, // energy given back per unit mass a sink swallows
 };
 
 struct Particle {
@@ -43,14 +47,11 @@ struct Tally {
 };
 
 const PI = 3.14159265;
-// How far a sink reaches for gas, in cells, and the half-width of the square of cells that covers it.
-const REACH = 2.5;
+// Half-width of the square of cells that covers a sink's reach.
 const REACH_CELLS = 3;
 // Values per cell in the trade buffer, where particles and gas hand things to each other:
 // feedback energy and its push (x, y), then a sink's claim or the mass and momentum (x, y) it is given.
 const TRADE = 6u;
-// Time over which a new star gives out its feedback energy.
-const BURN = 0.05;
 // Share of feedback energy that ends up as motion when it is given as a push;
 // the rest is taken to be radiated away at once, as it is behind a real blast wave.
 const PUSH = 0.1;

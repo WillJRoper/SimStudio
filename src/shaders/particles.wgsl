@@ -130,10 +130,10 @@ fn give(@builtin(global_invocation_id) id: vec3u) {
 
   if (p.fresh > 0.0) {
     // A steady share each step, and the last of it in one go.
-    let burnt = select(p.fresh * min(1.0, params.dt / BURN), p.fresh, p.fresh < 1e-3 * p.mass);
+    let burnt = select(p.fresh * min(1.0, params.dt / params.burn), p.fresh, p.fresh < 1e-3 * p.mass);
     particles[slot(id.x)].fresh = p.fresh - burnt;
     // As an energy density in the cells it goes to.
-    let energy = burnt * params.feedback * params.n * params.n;
+    let energy = burnt * select(params.feedback, params.sinkFeedback, p.kind == 2.0) * params.n * params.n;
     if (params.kick > 0.0) {
       // A quarter to each neighbour, pointing away.
       for (var side = 0; side < 4; side++) {
@@ -153,7 +153,7 @@ fn give(@builtin(global_invocation_id) id: vec3u) {
     for (var j = -REACH_CELLS; j <= REACH_CELLS; j++) {
       for (var i = -REACH_CELLS; i <= REACH_CELLS; i++) {
         let c = home + vec2i(i, j);
-        if (length(vec2f(c) + 0.5 - p.pos * params.n) > REACH) { continue; }
+        if (length(vec2f(c) + 0.5 - p.pos * params.n) > params.reach) { continue; }
         if (params.open > 0.0 && (any(c < vec2i(0)) || any(c >= n))) { continue; }
         atomicStore(&trade[TRADE * cellIndex(c) + 3u], bitcast<u32>(-p.mass));
       }
