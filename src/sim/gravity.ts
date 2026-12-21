@@ -7,7 +7,8 @@ import particleShader from "../shaders/particles.wgsl?raw";
 
 /** Floats per particle: x, y, vx, vy, mass, kind (0 star, 1 dark matter), two unused. */
 export const PARTICLE_FLOATS = 8;
-export const MAX_PARTICLES = 65536;
+/** Particles there is memory for. How many may be used is up to `GasSim.limit`. */
+export const MAX_PARTICLES = 1048576;
 
 /** Multigrid levels; each grid side must divide by 2^(LEVELS - 1) and stay even. */
 const LEVELS = 5;

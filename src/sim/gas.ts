@@ -69,6 +69,9 @@ export class GasSim {
   private clockPending = false;
   private gravityOn = false;
 
+  /** Most particles painting may reach; lower than the memory allows, to keep things quick. */
+  limit = MAX_PARTICLES;
+
   /** Simulation time as of the last clock read-back. */
   time = 0;
 
@@ -305,7 +308,7 @@ export class GasSim {
 
   /** Room left for new particles. Removed ones still take up room until `compact`. */
   get room(): number {
-    return MAX_PARTICLES - this.gravity.count;
+    return Math.min(this.limit, MAX_PARTICLES) - this.gravity.count;
   }
 
   /** Add particles, PARTICLE_FLOATS values each; those beyond the room left are dropped. */
