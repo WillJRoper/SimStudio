@@ -87,7 +87,7 @@ showActiveTool();
 
 let mapName = (MAP_NAMES.includes(saved("map") as MapName) ? saved("map") : "plasma") as MapName;
 let showColourbar = saved("colourbar") !== "off";
-let sceneIndex = 0;
+let sceneIndex = Math.max(0, SCENES.findIndex((s) => s.name === saved("scene")));
 let fieldIndex = 0;
 let gpu: Gpu | undefined;
 let renderer: FieldRenderer | undefined;
@@ -96,6 +96,7 @@ let box: Box = { lx: 1, ly: 1 };
 
 const scene = () => SCENES[sceneIndex];
 const fieldName = () => FIELD_NAMES[fieldIndex];
+const logShown = () => fieldName() === "density" && scene().logDensity === true;
 
 function applyColourMap() {
   renderer?.setColourMap(mapName);
@@ -113,7 +114,10 @@ function applyField() {
   $("field").textContent = `show:${fieldName()}`;
   $("colourbar-label").textContent = fieldName();
   const ticks = [];
-  for (let k = 4; k >= 0; k--) ticks.push(`<span>– ${(lo + ((hi - lo) * k) / 4).toFixed(2)}</span>`);
+  for (let k = 4; k >= 0; k--) {
+    const value = logShown() ? lo * (hi / lo) ** (k / 4) : lo + ((hi - lo) * k) / 4;
+    ticks.push(`<span>– ${value >= 10 ? value.toFixed(0) : value.toPrecision(2)}</span>`);
+  }
   $("colourbar-ticks").innerHTML = ticks.join("");
 }
 
@@ -126,9 +130,10 @@ function loadScene() {
       sim?.destroy();
       sim = new GasSim(gpu, grid.nx, grid.ny, CELLS);
     }
-    box = grid.box;
-    sim.setState(sample(scene(), grid.nx, grid.ny, CELLS), scene().gamma);
-    $("status-grid").textContent = `${grid.nx} × ${grid.ny}`;
+    box = { ...grid.box, open: scene().open };
+    sim.setState(sample(scene(), grid.nx, grid.ny, CELLS));
+    const count = sim.gravity.count;
+    $("status-grid").textContent = `${grid.nx} × ${grid.ny}${count ? `  ${count} particles` : ""}`;
     moved = false;
     view = fit(canvas.clientWidth, canvas.clientHeight, box);
   }
@@ -156,6 +161,7 @@ $("field").onclick = () => {
 // ponytail: cycling through scenes stands in for the preset gallery.
 $("scene").onclick = () => {
   sceneIndex = (sceneIndex + 1) % SCENES.length;
+  save("scene", scene().name);
   loadScene();
 };
 
@@ -274,11 +280,11 @@ canvas.addEventListener("pointermove", (e) => {
     // The other finger has not moved in this event, so the pinch is about it.
     const other = [...pointers.entries()].find(([id]) => id !== e.pointerId)![1];
     const dist = (p: [number, number]) => Math.hypot(p[0] - other[0], p[1] - other[1]);
-    view = pan(view, (now[0] - before[0]) / 2, (now[1] - before[1]) / 2, box);
+    view = pan(view, (now[0] - before[0]) / 2, (now[1] - before[1]) / 2, canvas.clientWidth, canvas.clientHeight, box);
     const mid: [number, number] = [(now[0] + other[0]) / 2, (now[1] + other[1]) / 2];
     if (dist(before) > 0) view = zoomAt(view, mid[0], mid[1], canvas.clientWidth, canvas.clientHeight, dist(now) / dist(before), box);
   } else {
-    view = pan(view, now[0] - before[0], now[1] - before[1], box);
+    view = pan(view, now[0] - before[0], now[1] - before[1], canvas.clientWidth, canvas.clientHeight, box);
   }
 });
 
@@ -325,8 +331,9 @@ async function start() {
     if (playing) sim!.step(STEPS_PER_FRAME * speed);
     if (count++ % 6 === 0) sim!.readClock().then(showTime);
 
-    const shown = { field: fieldIndex, range: scene().ranges[fieldName()], gamma: scene().gamma };
-    renderer!.draw(sim!.texture, shown, view, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
+    const shown = { field: fieldIndex, range: scene().ranges[fieldName()], log: logShown(), gamma: scene().gamma };
+    const dots = { buffer: sim!.gravity.particles, count: sim!.gravity.count };
+    renderer!.draw(sim!.texture, dots, shown, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
     $("status-zoom").textContent = `zoom ×${(fitScale() / view.scale).toFixed(1)}`;
     frames++;
     if (now - since >= 500) {
@@ -339,4 +346,7 @@ async function start() {
   requestAnimationFrame(frame);
 }
 
-start();
+start().catch((error) => {
+  console.error(`simstudio ${error}`);
+  message(String(error));
+});

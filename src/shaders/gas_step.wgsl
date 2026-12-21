@@ -1,11 +1,15 @@
-// One time step of the Euler equations on a periodic grid of square cells.
+// One time step of the Euler equations on a grid of square cells. The edges
+// either wrap around or let gas flow out freely.
 //
 // Second order in space and time (MUSCL-Hancock): limited slopes in the
 // primitive variables, a half-step predictor, then HLLC fluxes at each face.
+// Gravity is a kick applied to the state as it is read: the second half of the
+// last step's kick and the first half of this one, both from the current potential.
 
 @group(0) @binding(0) var<storage, read> params: Params;
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var dst: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(3) var<storage, read> phi: array<f32>;
 
 struct Cell {
   w: vec4f,  // primitive state advanced half a step
@@ -13,9 +17,41 @@ struct Cell {
   sy: vec4f, // limited difference across the cell in y
 };
 
-fn load(c: vec2i) -> vec4f {
+// The cell that stands in for `c` when it lies off the grid.
+fn inGrid(c: vec2i) -> vec2i {
   let n = vec2i(textureDimensions(src));
-  return toPrim(textureLoad(src, ((c % n) + n) % n, 0), params.gamma);
+  if (params.open > 0.0) { return clamp(c, vec2i(0), n - 1); }
+  return ((c % n) + n) % n;
+}
+
+fn phiAt(c: vec2i) -> f32 {
+  let w = inGrid(c);
+  return phi[w.y * i32(textureDimensions(src).x) + w.x];
+}
+
+// Conserved state of a cell with the pending gravity kick applied.
+fn stateAt(cell: vec2i) -> vec4f {
+  let c = inGrid(cell);
+  var u = textureLoad(src, c, 0);
+  // Beyond an open edge is a copy of the edge cell, so gas leaves freely. If that
+  // copy would flow back in, thin it to almost nothing at rest: nothing enters.
+  let outward = vec2f(cell - c);
+  if (params.open > 0.0 && dot(u.yz, outward) < 0.0) {
+    let w = toPrim(u, params.gamma);
+    return 0.01 * vec4f(w.x, 0.0, 0.0, w.w / (params.gamma - 1.0));
+  }
+  if (params.gravity == 0.0) { return u; }
+  let pull = -0.5 * params.n * vec2f(
+    phiAt(c + vec2i(1, 0)) - phiAt(c - vec2i(1, 0)),
+    phiAt(c + vec2i(0, 1)) - phiAt(c - vec2i(0, 1)),
+  );
+  let tau = 0.5 * (params.dtPrev + params.dt);
+  let work = tau * dot(u.yz, pull) + 0.5 * tau * tau * u.x * dot(pull, pull);
+  return vec4f(u.x, u.yz + tau * u.x * pull, u.w + work);
+}
+
+fn load(c: vec2i) -> vec4f {
+  return toPrim(stateAt(c), params.gamma);
 }
 
 // Monotonised central limiter: zero at extrema, otherwise the smallest of
@@ -100,6 +136,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let fyLo = hllcY(floors(down.w + 0.5 * down.sy), floors(me.w - 0.5 * me.sy));
   let fyHi = hllcY(floors(me.w + 0.5 * me.sy), floors(up.w - 0.5 * up.sy));
 
-  let u = textureLoad(src, c, 0);
-  textureStore(dst, c, u - params.dt * params.n * (fxHi - fxLo + fyHi - fyLo));
+  textureStore(dst, c, stateAt(c) - params.dt * params.n * (fxHi - fxLo + fyHi - fyLo));
 }

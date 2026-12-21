@@ -9,6 +9,7 @@ fn main() {
   let courant = params.cfl / (params.n * max(speed, 1e-6));
   // Never step past tEnd; once there, dt is zero and the step pass changes nothing.
   let dt = clamp(params.tEnd - params.time, 0.0, courant);
+  params.dtPrev = params.dt;
   params.dt = dt;
   params.time += dt;
 }

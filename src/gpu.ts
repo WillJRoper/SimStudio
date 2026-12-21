@@ -10,6 +10,8 @@ export async function initGpu(canvas: HTMLCanvasElement): Promise<Gpu> {
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error("No graphics adapter is available to WebGPU on this device.");
   const device = await adapter.requestDevice();
+  // WebGPU reports mistakes out of band; without this they pass silently.
+  device.addEventListener("uncapturederror", (e) => console.error(`simstudio-gpu ${e.error.message}`));
   const context = canvas.getContext("webgpu");
   if (!context) throw new Error("Could not get a WebGPU canvas context.");
   const format = navigator.gpu.getPreferredCanvasFormat();

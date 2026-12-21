@@ -6,10 +6,9 @@ const H = 600;
 const { nx, ny, box } = gridFor(W, H, 512);
 
 test("the grid takes the shape of the canvas", () => {
-  expect([nx, ny]).toEqual([512, 344]);
+  expect([nx, ny]).toEqual([512, 352]);
   expect(gridFor(H, W, 512).ny).toBe(512);
-  expect(ny % 8).toBe(0);
-  expect(box.ly).toBeCloseTo(344 / 512);
+  expect(box.ly).toBeCloseTo(352 / 512);
 });
 
 test("the fitted view shows the whole box and no more", () => {
@@ -30,10 +29,17 @@ test("zooming keeps the point under the cursor fixed", () => {
 test("panning moves the world with the drag and wraps around", () => {
   const v = zoomAt(fit(W, H, box), W / 2, H / 2, W, H, 4, box);
   const p = screenToWorld(v, 100, 100, W, H, box);
-  const q = screenToWorld(pan(v, 40, -25, box), 140, 75, W, H, box);
+  const q = screenToWorld(pan(v, 40, -25, W, H, box), 140, 75, W, H, box);
   expect(q[0]).toBeCloseTo(p[0]);
   expect(q[1]).toBeCloseTo(p[1]);
-  const far = pan(v, 50 * W, 0, box);
+  const far = pan(v, 50 * W, 0, W, H, box);
   expect(far.cx).toBeGreaterThanOrEqual(0);
   expect(far.cx).toBeLessThan(box.lx);
+});
+
+test("an open box stops the view at its edges", () => {
+  const open = { ...box, open: true };
+  const v = pan(zoomAt(fit(W, H, open), W / 2, H / 2, W, H, 4, open), 50 * W, 50 * H, W, H, open);
+  expect(v.cx - (W * v.scale) / 2).toBeCloseTo(0);
+  expect(v.cy - (H * v.scale) / 2).toBeCloseTo(0);
 });

@@ -3,23 +3,40 @@ import clockShader from "../shaders/gas_clock.wgsl?raw";
 import common from "../shaders/gas_common.wgsl?raw";
 import speedShader from "../shaders/gas_speed.wgsl?raw";
 import stepShader from "../shaders/gas_step.wgsl?raw";
+import { Gravity, GRID_MULTIPLE, PARTICLE_FLOATS } from "./gravity";
 
 const WORKGROUP = 8;
-const PARAMS_BYTES = 32;
+const PARAMS_FLOATS = 16;
 const T_END_OFFSET = 16;
 const FOREVER = 1e30;
 
+/** Everything needed to start a simulation. */
+export interface Start {
+  /** nx × ny × 4 conserved gas values, row by row. */
+  state: Float32Array<ArrayBuffer>;
+  gamma: number;
+  /** Gravitational constant; zero or absent switches gravity off. */
+  gravity?: number;
+  /** PARTICLE_FLOATS values per particle. */
+  particles?: Float32Array<ArrayBuffer>;
+  /** Open edges: gas and particles leave freely and gravity sees nothing outside. Periodic without it. */
+  open?: boolean;
+}
+
 /**
- * Gas on a periodic nx × ny grid of square cells, advanced entirely on the GPU.
+ * Gas on an nx × ny grid of square cells, with particles and gravity, advanced
+ * entirely on the GPU. The box is periodic or has open edges.
  *
  * Each cell holds (density, x momentum, y momentum, energy) in one texel. A
- * step is three passes: find the fastest signal speed, turn it into a time
- * step and advance the clock, then update every cell.
+ * step finds the fastest signal speed, turns it into a time step, updates
+ * every cell, moves the particles, then solves for the new potential.
  */
 export class GasSim {
+  readonly gravity: Gravity;
   private textures: GPUTexture[];
   private params: GPUBuffer;
   private paramsRead: GPUBuffer;
+  private maxSpeed: GPUBuffer;
   private speedPipeline: GPUComputePipeline;
   private clockPipeline: GPUComputePipeline;
   private stepPipeline: GPUComputePipeline;
@@ -28,14 +45,14 @@ export class GasSim {
   private clockGroup: GPUBindGroup;
   private current = 0;
   private clockPending = false;
+  private gravityOn = false;
 
   /** Simulation time as of the last clock read-back. */
   time = 0;
-  gamma = 5 / 3;
 
   /** `cellsPerUnit` sets the cell size: the box is nx / cellsPerUnit by ny / cellsPerUnit. */
   constructor(private gpu: Gpu, readonly nx: number, readonly ny: number, readonly cellsPerUnit: number) {
-    if (nx % WORKGROUP !== 0 || ny % WORKGROUP !== 0) throw new Error(`Grid sizes must be multiples of ${WORKGROUP}.`);
+    if (nx % GRID_MULTIPLE !== 0 || ny % GRID_MULTIPLE !== 0) throw new Error(`Grid sizes must be multiples of ${GRID_MULTIPLE}.`);
     const { device } = gpu;
 
     this.textures = [0, 1].map(() =>
@@ -49,12 +66,14 @@ export class GasSim {
           GPUTextureUsage.COPY_SRC,
       }),
     );
+    const views = this.textures.map((t) => t.createView());
     this.params = device.createBuffer({
-      size: PARAMS_BYTES,
+      size: PARAMS_FLOATS * 4,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
     });
-    this.paramsRead = device.createBuffer({ size: PARAMS_BYTES, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const maxSpeed = device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE });
+    this.paramsRead = device.createBuffer({ size: PARAMS_FLOATS * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    this.maxSpeed = device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE });
+    this.gravity = new Gravity(gpu, nx, ny, cellsPerUnit, this.params, this.maxSpeed, views);
 
     // rgba32float cannot be filtered, so layouts are spelled out rather than inferred.
     const C = GPUShaderStage.COMPUTE;
@@ -77,6 +96,7 @@ export class GasSim {
         { binding: 0, visibility: C, buffer: { type: "read-only-storage" } },
         { binding: 1, visibility: C, texture: state },
         { binding: 2, visibility: C, storageTexture: { format: "rgba32float", access: "write-only" } },
+        { binding: 3, visibility: C, buffer: { type: "read-only-storage" } },
       ],
     });
     const pipeline = (layout: GPUBindGroupLayout, code: string) =>
@@ -88,14 +108,13 @@ export class GasSim {
     this.clockPipeline = pipeline(clockLayout, clockShader);
     this.stepPipeline = pipeline(stepLayout, stepShader);
 
-    const views = this.textures.map((t) => t.createView());
     this.speedGroups = views.map((view) =>
       device.createBindGroup({
         layout: speedLayout,
         entries: [
           { binding: 0, resource: { buffer: this.params } },
           { binding: 1, resource: view },
-          { binding: 2, resource: { buffer: maxSpeed } },
+          { binding: 2, resource: { buffer: this.maxSpeed } },
         ],
       }),
     );
@@ -106,6 +125,7 @@ export class GasSim {
           { binding: 0, resource: { buffer: this.params } },
           { binding: 1, resource: view },
           { binding: 2, resource: views[1 - i] },
+          { binding: 3, resource: { buffer: this.gravity.phi } },
         ],
       }),
     );
@@ -113,28 +133,57 @@ export class GasSim {
       layout: clockLayout,
       entries: [
         { binding: 0, resource: { buffer: this.params } },
-        { binding: 1, resource: { buffer: maxSpeed } },
+        { binding: 1, resource: { buffer: this.maxSpeed } },
       ],
     });
-  }
-
-  /** The texture holding the latest state. */
-  get texture(): GPUTexture {
-    return this.textures[this.current];
   }
 
   /** Free the GPU memory. The simulation cannot be used afterwards. */
   destroy() {
     this.textures.forEach((t) => t.destroy());
+    this.gravity.destroy();
   }
 
-  /** Replace the whole state and restart the clock. `state` is nx × ny × 4 conserved values, row by row. */
-  setState(state: Float32Array<ArrayBuffer>, gamma: number, cfl = 0.4) {
-    const { queue } = this.gpu.device;
-    queue.writeTexture({ texture: this.texture }, state, { bytesPerRow: this.nx * 16 }, [this.nx, this.ny]);
-    queue.writeBuffer(this.params, 0, new Float32Array([0, 0, gamma, cfl, FOREVER, this.cellsPerUnit, 0, 0]));
-    this.gamma = gamma;
+  /** The texture holding the latest gas state. */
+  get texture(): GPUTexture {
+    return this.textures[this.current];
+  }
+
+  /** Replace everything and restart the clock. */
+  setState({ state, gamma, gravity = 0, particles = new Float32Array(0), open = false }: Start, cfl = 0.4) {
+    const { device } = this.gpu;
+    const cells = this.nx * this.ny;
+
+    // A periodic box only feels density differences from the mean; an open one feels all of it.
+    let gasMass = 0;
+    for (let k = 0; k < state.length; k += 4) gasMass += state[k];
+    let particleMass = 0;
+    for (let k = 4; k < particles.length; k += PARTICLE_FLOATS) particleMass += particles[k];
+    const mean = open ? 0 : (gasMass + particleMass * this.cellsPerUnit ** 2) / cells;
+
+    device.queue.writeTexture({ texture: this.texture }, state, { bytesPerRow: this.nx * 16 }, [this.nx, this.ny]);
+    this.gravity.reset(particles, open);
+    device.queue.writeBuffer(
+      this.params,
+      0,
+      new Float32Array([
+        0, 0, gamma, cfl,
+        FOREVER, this.cellsPerUnit, 0, 4 * Math.PI * gravity,
+        mean, this.gravity.count, this.nx, this.ny,
+        open ? 1 : 0, 0, 0, 0,
+      ]),
+    );
+    this.gravityOn = gravity > 0;
     this.time = 0;
+
+    if (this.gravityOn) {
+      // The first potential is solved from nothing, so it takes several cycles.
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      this.gravity.encodeSolve(pass, this.current, 10);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+    }
   }
 
   /** Stop the clock at `time`: steps taken after reaching it change nothing. */
@@ -153,14 +202,18 @@ export class GasSim {
       pass.setPipeline(this.speedPipeline);
       pass.setBindGroup(0, this.speedGroups[this.current]);
       pass.dispatchWorkgroups(gx, gy);
+      this.gravity.encodeSpeed(pass);
       pass.setPipeline(this.clockPipeline);
       pass.setBindGroup(0, this.clockGroup);
       pass.dispatchWorkgroups(1);
       pass.setPipeline(this.stepPipeline);
       pass.setBindGroup(0, this.stepGroups[this.current]);
       pass.dispatchWorkgroups(gx, gy);
-      pass.end();
+      this.gravity.encodeMove(pass);
       this.current = 1 - this.current;
+      // Two cycles, starting from the last potential: with one, stars lose 5% of their energy in a collapse.
+      if (this.gravityOn) this.gravity.encodeSolve(pass, this.current, 2);
+      pass.end();
     }
     device.queue.submit([encoder.finish()]);
   }
@@ -171,7 +224,7 @@ export class GasSim {
     this.clockPending = true;
     const { device } = this.gpu;
     const encoder = device.createCommandEncoder();
-    encoder.copyBufferToBuffer(this.params, 0, this.paramsRead, 0, PARAMS_BYTES);
+    encoder.copyBufferToBuffer(this.params, 0, this.paramsRead, 0, PARAMS_FLOATS * 4);
     device.queue.submit([encoder.finish()]);
     await this.paramsRead.mapAsync(GPUMapMode.READ);
     this.time = new Float32Array(this.paramsRead.getMappedRange())[1];
@@ -179,7 +232,20 @@ export class GasSim {
     this.clockPending = false;
   }
 
-  /** Copy the whole state back from the GPU. Slow; for checks and saving, not every frame. */
+  /** Copy a buffer back from the GPU. Slow; for checks and saving, not every frame. */
+  async readBuffer(source: GPUBuffer, floats: number): Promise<Float32Array> {
+    const { device } = this.gpu;
+    const buffer = device.createBuffer({ size: floats * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(source, 0, buffer, 0, floats * 4);
+    device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(buffer.getMappedRange().slice(0));
+    buffer.destroy();
+    return out;
+  }
+
+  /** Copy the whole gas state back from the GPU. Slow, like readBuffer. */
   async readState(): Promise<Float32Array> {
     const { device } = this.gpu;
     const bytes = this.nx * this.ny * 16;

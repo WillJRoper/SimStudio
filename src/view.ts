@@ -1,10 +1,10 @@
 /**
  * Pan and zoom maths.
  *
- * The simulation box is periodic and measured in world units, with its longer
- * side of length 1. The view never shows more than one box in either
- * direction, and panning wraps around. Screen coordinates are CSS pixels from
- * the top-left of the canvas.
+ * The simulation box is measured in world units, with its longer side of
+ * length 1. The view never shows more than one box in either direction. A
+ * periodic box wraps around as it is panned; an open one stops at its edges.
+ * Screen coordinates are CSS pixels from the top-left of the canvas.
  */
 
 export interface View {
@@ -20,6 +20,8 @@ export interface View {
 export interface Box {
   lx: number;
   ly: number;
+  /** Open edges rather than periodic ones. */
+  open?: boolean;
 }
 
 const MIN_SCALE = 1e-5;
@@ -28,8 +30,8 @@ const wrap = (x: number, length: number) => x - length * Math.floor(x / length);
 
 /** Grid and box matching a canvas shape: `cells` square cells along the longer side. */
 export function gridFor(w: number, h: number, cells: number): { nx: number; ny: number; box: Box } {
-  // The solver works in blocks of 8 cells.
-  const short = Math.max(8, Math.round((cells * Math.min(w, h)) / Math.max(w, h) / 8) * 8);
+  // The gravity solver halves the grid several times, so sides come in multiples of 32.
+  const short = Math.max(32, Math.round((cells * Math.min(w, h)) / Math.max(w, h) / 32) * 32);
   const [nx, ny] = w >= h ? [cells, short] : [short, cells];
   return { nx, ny, box: { lx: nx / cells, ly: ny / cells } };
 }
@@ -39,19 +41,26 @@ export function fit(w: number, h: number, box: Box): View {
   return { cx: box.lx / 2, cy: box.ly / 2, scale: Math.min(box.lx / w, box.ly / h) };
 }
 
+/** Bring a view centre back to where the box allows it. */
+function settle(v: View, w: number, h: number, box: Box): View {
+  if (!box.open) return { ...v, cx: wrap(v.cx, box.lx), cy: wrap(v.cy, box.ly) };
+  const within = (c: number, half: number, length: number) => Math.min(length - half, Math.max(half, c));
+  return { ...v, cx: within(v.cx, (w * v.scale) / 2, box.lx), cy: within(v.cy, (h * v.scale) / 2, box.ly) };
+}
+
 export function screenToWorld(v: View, sx: number, sy: number, w: number, h: number, box: Box): [number, number] {
   return [wrap(v.cx + (sx - w / 2) * v.scale, box.lx), wrap(v.cy + (sy - h / 2) * v.scale, box.ly)];
 }
 
 /** Move the view by a drag of (dx, dy) CSS pixels. */
-export function pan(v: View, dx: number, dy: number, box: Box): View {
-  return { ...v, cx: wrap(v.cx - dx * v.scale, box.lx), cy: wrap(v.cy - dy * v.scale, box.ly) };
+export function pan(v: View, dx: number, dy: number, w: number, h: number, box: Box): View {
+  return settle({ ...v, cx: v.cx - dx * v.scale, cy: v.cy - dy * v.scale }, w, h, box);
 }
 
-/** Zoom by `factor` (>1 zooms in), keeping the world point under (sx, sy) fixed. */
+/** Zoom by `factor` (>1 zooms in), keeping the world point under (sx, sy) fixed where the box allows. */
 export function zoomAt(v: View, sx: number, sy: number, w: number, h: number, factor: number, box: Box): View {
   const scale = Math.min(fit(w, h, box).scale, Math.max(MIN_SCALE, v.scale / factor));
   const x = v.cx + (sx - w / 2) * v.scale;
   const y = v.cy + (sy - h / 2) * v.scale;
-  return { cx: wrap(x - (sx - w / 2) * scale, box.lx), cy: wrap(y - (sy - h / 2) * scale, box.ly), scale };
+  return settle({ cx: x - (sx - w / 2) * scale, cy: y - (sy - h / 2) * scale, scale }, w, h, box);
 }

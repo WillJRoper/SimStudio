@@ -11,7 +11,7 @@ npm run build    # type check and static build into dist/
 
 Look and feel: `DESIGN.md`. Logo and icon drawings: `design/`.
 
-The gas solver needs a real GPU, so its checks (shock tube against the exact solution, mass conservation) run in the browser: open the app with `?check` on the address.
+The solvers need a real GPU, so their checks (shock tube against the exact solution, mass conservation, gravitational potential of a density wave, energy of collapsing stars) run in the browser: open the app with `?check` on the address.
 
 ## Controls
 

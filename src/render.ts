@@ -1,30 +1,42 @@
 import { lut, type MapName } from "./colourmaps";
 import type { Gpu } from "./gpu";
-import shader from "./shaders/field.wgsl?raw";
-import type { View } from "./view";
+import fieldShader from "./shaders/field.wgsl?raw";
+import pointShader from "./shaders/points.wgsl?raw";
+import common from "./shaders/view_common.wgsl?raw";
+import type { Box, View } from "./view";
 
 /** What to draw: which quantity, over what range. */
 export interface Shown {
   /** 0 density, 1 temperature, 2 speed. */
   field: number;
   range: [number, number];
+  /** Map the range logarithmically. */
+  log: boolean;
   gamma: number;
 }
 
-/** Draws one quantity of a gas state texture through a colour map. */
+/** Particles to draw on top of the gas. */
+export interface Dots {
+  buffer: GPUBuffer;
+  count: number;
+}
+
+/** Draws one quantity of a gas state texture through a colour map, with particles on top. */
 export class FieldRenderer {
-  private pipeline: GPURenderPipeline;
-  private layout: GPUBindGroupLayout;
+  private fieldPipeline: GPURenderPipeline;
+  private pointPipeline: GPURenderPipeline;
+  private fieldLayout: GPUBindGroupLayout;
   private uniforms: GPUBuffer;
   private lutTexture: GPUTexture;
   private sampler: GPUSampler;
-  private groups = new WeakMap<GPUTexture, GPUBindGroup>();
+  private fieldGroups = new WeakMap<GPUTexture, GPUBindGroup>();
+  private pointGroups = new WeakMap<GPUBuffer, GPUBindGroup>();
 
   constructor(private gpu: Gpu, readonly cellsPerUnit: number) {
     const { device, format } = gpu;
 
     // The state texture cannot be filtered, so the layout is spelled out rather than inferred.
-    this.layout = device.createBindGroupLayout({
+    this.fieldLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } },
@@ -32,14 +44,23 @@ export class FieldRenderer {
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
       ],
     });
-    const module = device.createShaderModule({ code: shader });
-    this.pipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
-      vertex: { module, entryPoint: "vs" },
-      fragment: { module, entryPoint: "fs", targets: [{ format }] },
+    const field = device.createShaderModule({ code: common + fieldShader });
+    this.fieldPipeline = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.fieldLayout] }),
+      vertex: { module: field, entryPoint: "vs" },
+      fragment: { module: field, entryPoint: "fs", targets: [{ format }] },
     });
 
-    this.uniforms = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const points = device.createShaderModule({ code: common + pointShader });
+    const over: GPUBlendComponent = { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" };
+    this.pointPipeline = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module: points, entryPoint: "vs" },
+      fragment: { module: points, entryPoint: "fs", targets: [{ format, blend: { color: over, alpha: over } }] },
+      primitive: { topology: "triangle-strip" },
+    });
+
+    this.uniforms = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.lutTexture = device.createTexture({
       size: [256, 1],
       format: "rgba8unorm",
@@ -52,11 +73,11 @@ export class FieldRenderer {
     this.gpu.device.queue.writeTexture({ texture: this.lutTexture }, lut(name), {}, [256, 1]);
   }
 
-  private groupFor(state: GPUTexture): GPUBindGroup {
-    let group = this.groups.get(state);
+  private fieldGroup(state: GPUTexture): GPUBindGroup {
+    let group = this.fieldGroups.get(state);
     if (!group) {
       group = this.gpu.device.createBindGroup({
-        layout: this.layout,
+        layout: this.fieldLayout,
         entries: [
           { binding: 0, resource: { buffer: this.uniforms } },
           { binding: 1, resource: state.createView() },
@@ -64,30 +85,52 @@ export class FieldRenderer {
           { binding: 3, resource: this.sampler },
         ],
       });
-      this.groups.set(state, group);
+      this.fieldGroups.set(state, group);
     }
     return group;
   }
 
-  /** Draw `state` to the canvas. `dpr` converts the view's CSS pixels to device pixels. */
-  draw(state: GPUTexture, shown: Shown, view: View, width: number, height: number, dpr: number) {
+  private pointGroup(buffer: GPUBuffer): GPUBindGroup {
+    let group = this.pointGroups.get(buffer);
+    if (!group) {
+      group = this.gpu.device.createBindGroup({
+        layout: this.pointPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.uniforms } },
+          { binding: 1, resource: { buffer } },
+        ],
+      });
+      this.pointGroups.set(buffer, group);
+    }
+    return group;
+  }
+
+  /** Draw to the canvas. `dpr` converts the view's CSS pixels to device pixels. */
+  draw(state: GPUTexture, dots: Dots, shown: Shown, view: View, box: Box, width: number, height: number, dpr: number) {
     const { device, context } = this.gpu;
+    const [lo, hi] = shown.log ? shown.range.map(Math.log10) : shown.range;
     device.queue.writeBuffer(
       this.uniforms,
       0,
       new Float32Array([
-        view.cx, view.cy, view.scale / dpr, shown.range[0],
-        width, height, shown.range[1], this.cellsPerUnit,
-        shown.gamma, shown.field, 0, 0,
+        view.cx, view.cy, view.scale / dpr, lo,
+        width, height, hi, this.cellsPerUnit,
+        shown.gamma, shown.field, shown.log ? 1 : 0, 1.25 * dpr,
+        box.lx, box.ly, 0, 0,
       ]),
     );
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }],
     });
-    pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, this.groupFor(state));
+    pass.setPipeline(this.fieldPipeline);
+    pass.setBindGroup(0, this.fieldGroup(state));
     pass.draw(3);
+    if (dots.count > 0) {
+      pass.setPipeline(this.pointPipeline);
+      pass.setBindGroup(0, this.pointGroup(dots.buffer));
+      pass.draw(4, dots.count);
+    }
     pass.end();
     device.queue.submit([encoder.finish()]);
   }

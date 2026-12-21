@@ -1,17 +1,5 @@
 // Draw one quantity of the gas state through a colour map.
 
-struct Uniforms {
-  centre: vec2f, // world position at the centre of the canvas
-  scale: f32,    // world units per device pixel
-  lo: f32,       // value mapped to the bottom of the colour map
-  size: vec2f,   // canvas size in device pixels
-  hi: f32,       // value mapped to the top of the colour map
-  n: f32,        // grid cells per unit length
-  gamma: f32,    // adiabatic index, needed to recover pressure
-  field: f32,    // 0 density, 1 temperature, 2 speed
-};
-
-@group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var state: texture_2d<f32>;
 @group(0) @binding(2) var lut: texture_2d<f32>;
 @group(0) @binding(3) var lutSampler: sampler;
@@ -40,6 +28,9 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     value = (u.gamma - 1.0) * (c.w / rho - 0.5 * dot(v, v));
   } else if (u.field == 2.0) {
     value = length(v);
+  }
+  if (u.logScale == 1.0) {
+    value = log(max(value, 1e-20)) / log(10.0);
   }
 
   let t = clamp((value - u.lo) / (u.hi - u.lo), 0.0, 1.0);
