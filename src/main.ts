@@ -258,7 +258,7 @@ function loadScene() {
     box = { ...grid.box, open: scene().open };
     const start = sample(scene(), grid.nx, grid.ny, grid.cells);
     sim.setState(start);
-    physics = { ...PLAIN, starMass: PARTICLE_MASS, gravity: !!scene().gravity, strength: scene().gravity ?? 1, ...scene().physics };
+    physics = { ...PLAIN, starMass: PARTICLE_MASS, gamma: scene().gamma, gravity: !!scene().gravity, strength: scene().gravity ?? 1, ...scene().physics };
     sim.setPhysics(physics);
 
     present.clear();
@@ -346,10 +346,23 @@ $("scene").onclick = () => {
   loadScene();
 };
 
+// A clean sheet: the blank canvas, paused.
+$("new").onclick = () => {
+  sceneIndex = SCENES.findIndex((s) => s.name === "blank canvas");
+  save("scene", scene().name);
+  playing = false;
+  applyPlayback();
+  loadScene();
+};
+
 // --- Playback --------------------------------------------------------------
 
 const SPEEDS = [1, 2, 4];
-const STEPS_PER_FRAME = 2;
+// Steps a second at x1, whatever the screen's refresh rate. The time step is
+// the solver's own, so the clock slows when the physics gets hard: that is the
+// computation showing.
+const STEPS_PER_SECOND = 240;
+const MOST_STEPS = 16;
 // One solver step is too short to see, so the step button takes about a tenth of a second of play.
 const STEPS_PER_PRESS = 24;
 let playing = false;
@@ -361,7 +374,9 @@ function applyPlayback() {
 }
 
 function showTime() {
+  // The time step is shown too: when it shrinks, the clock crawls, and this says why.
   $("status-time").textContent = `t = ${(sim?.time ?? 0).toFixed(3)}`;
+  $("status-step").textContent = sim?.dt ? `Δt = ${sim.dt.toExponential(1)}` : "";
 }
 
 $("play").onclick = () => {
@@ -523,19 +538,32 @@ const SLIDERS = [
 
 /** A labelled slider on a log scale between its ends: its row, and a function that brings it up to date. */
 function logSlider(label: string, min: number, max: number, get: () => number, set: (value: number) => void) {
-  const row = document.createElement("label");
+  const row = document.createElement("div");
   row.className = "option";
-  const text = document.createElement("span");
+  const head = document.createElement("label");
   const input = document.createElement("input");
   input.type = "range";
   input.min = "0";
   input.max = "1";
   input.step = "0.005";
+  input.setAttribute("aria-label", label);
   const span = Math.log(max / min);
   input.oninput = () => set(min * Math.exp(Number(input.value) * span));
-  row.append(text, input);
+  // The same value as a number, for typing an exact one.
+  const typed = document.createElement("input");
+  typed.type = "number";
+  typed.min = String(min);
+  typed.max = String(max);
+  typed.step = "any";
+  typed.onchange = () => {
+    const value = Number(typed.value);
+    if (value > 0) set(Math.min(max, Math.max(min, value)));
+    show();
+  };
+  head.append(label, typed);
+  row.append(head, input);
   const show = () => {
-    text.textContent = `${label} ${short(get())}`;
+    if (document.activeElement !== typed) typed.value = short(get());
     input.value = String(Math.log(get() / min) / span);
   };
   return { row, show };
@@ -708,7 +736,7 @@ async function fill(at: Point) {
     if (cellAt(at) < 0) return;
     const cells = flood(state, sim!.nx, sim!.ny, cellAt(at), !box.open);
     if (material === "gas") {
-      fillGas(state, cells, options.density, options.temperature, scene().gamma);
+      fillGas(state, cells, options.density, options.temperature, physics.gamma);
       sim!.writeState(state);
       reveal("gas");
     } else {
@@ -830,18 +858,18 @@ function showRing() {
 
 let physics: Physics = PLAIN;
 let showPhysics = false;
-const physicsLines: (() => void)[] = [];
+let physicsTab = 0;
+const physicsShown: (() => void)[] = [];
 
 /** Bring the physics panel in step with the settings. */
 function showPhysicsState() {
   $("physics").hidden = !showPhysics;
   $("toggle-physics").textContent = `${showPhysics ? "[x]" : "[ ]"} physics`;
-  physicsLines.forEach((show) => show());
+  physicsShown.forEach((show) => show());
 }
 
 {
-  type Strength = "strength" | "rate" | "floor" | "dense" | "efficiency" | "energy";
-  const panel = $("physics");
+  type Strength = { [K in keyof Physics]: Physics[K] extends number ? K : never }[keyof Physics];
   const change = (changed: Partial<Physics>) => {
     physics = { ...physics, ...changed };
     sim?.setPhysics(physics);
@@ -850,43 +878,112 @@ function showPhysicsState() {
   const tick = (on: boolean) => (on ? "[x]" : "[ ]");
   const next = <T>(all: readonly T[], now: T) => all[(all.indexOf(now) + 1) % all.length];
 
-  /** One line of the panel: a button that switches something, then up to two sliders that tune it. */
-  const line = (label: () => string, press: () => Partial<Physics>, on: () => boolean, sliders: [string, number, number, Strength][]) => {
-    const button = document.createElement("button");
-    button.className = "text-button";
-    button.onclick = () => change(press());
-    const tuned = sliders.map(([name, min, max, key]) => logSlider(name, min, max, () => physics[key], (value) => change({ [key]: value })));
-    panel.append(button, ...tuned.map((slider) => slider.row), ...Array.from({ length: 2 - tuned.length }, () => document.createElement("span")));
-    physicsLines.push(() => {
-      button.textContent = label();
-      for (const slider of tuned) {
-        slider.row.classList.toggle("off", !on());
+  // One tab per process: what it is, its switch if it has one, and its
+  // strengths as [label, lowest, highest, setting].
+  const TABS: { name: string; about: string; label?: () => string; press?: () => Partial<Physics>; on: () => boolean; sliders: [string, number, number, Strength][] }[] = [
+    {
+      name: "gravity",
+      about: "Everything pulls on everything else: gas, stars, dark matter and black holes.",
+      label: () => `${tick(physics.gravity)} gravity`,
+      press: () => ({ gravity: !physics.gravity }),
+      on: () => physics.gravity,
+      sliders: [["strength", 0.1, 10, "strength"]],
+    },
+    {
+      name: "fluid",
+      about: "Gas flows, pushes back when squeezed and makes shocks. Switched off, it stays put and only its pull is felt. Stiffer gas heats up more when squeezed.",
+      label: () => `${tick(physics.hydro)} gas moves`,
+      press: () => ({ hydro: !physics.hydro }),
+      on: () => physics.hydro,
+      sliders: [["stiffness", 1.05, 2, "gamma"]],
+    },
+    {
+      name: "cooling",
+      about: "Gas glows its heat away, fastest where it is dense, until it reaches the coldest temperature allowed. Cold gas cannot hold itself up, so it collapses.",
+      label: () => `${tick(physics.cooling)} cooling`,
+      press: () => ({ cooling: !physics.cooling }),
+      on: () => physics.cooling,
+      sliders: [
+        ["rate", 0.1, 1000, "rate"],
+        ["coldest", 0.001, 1, "floor"],
+      ],
+    },
+    {
+      name: "stars",
+      about: "Dense gas that is flowing together turns into stars, a share of it each time it could have fallen in on itself. Or it makes sinks: single objects that go on swallowing gas, as black holes do. Needs gravity.",
+      label: () => `forming:${physics.forming}`,
+      press: () => ({ forming: next(["nothing", "stars", "sinks"] as const, physics.forming) }),
+      on: () => physics.forming !== "nothing",
+      sliders: [
+        ["above density", 0.1, 1000, "dense"],
+        ["share", 0.01, 1, "efficiency"],
+        ["star mass", 1e-5, 1e-3, "starMass"],
+      ],
+    },
+    {
+      name: "black holes",
+      about: "Black holes and sinks swallow the gas within their reach, faster the heavier they are and the colder the gas. Paint one with the black hole swatch.",
+      label: () => `${tick(physics.accretion)} swallow gas`,
+      press: () => ({ accretion: !physics.accretion }),
+      on: () => physics.accretion,
+      sliders: [
+        ["appetite", 0.1, 10, "appetite"],
+        ["reach in cells", 1, 3, "reach"],
+      ],
+    },
+    {
+      name: "feedback",
+      about: "New stars, and black holes as they feed, give energy back to the gas around them: as heat, or as a kick outwards. Enough of it blows a cloud apart.",
+      label: () => `feedback:${physics.feedback}`,
+      press: () => ({ feedback: next(["off", "heat", "kick"] as const, physics.feedback) }),
+      on: () => physics.feedback !== "off",
+      sliders: [
+        ["from stars", 0.1, 100, "energy"],
+        ["from black holes", 0.1, 100, "sinkEnergy"],
+        ["given out over", 0.005, 0.5, "burn"],
+      ],
+    },
+  ];
+
+  const panel = $("physics");
+  const tabs = document.createElement("div");
+  tabs.className = "tabs";
+  tabs.setAttribute("role", "tablist");
+  panel.append(tabs);
+  TABS.forEach((tab, i) => {
+    const pick = document.createElement("button");
+    pick.className = "text-button";
+    pick.setAttribute("role", "tab");
+    pick.textContent = tab.name;
+    pick.onclick = () => {
+      physicsTab = i;
+      showPhysicsState();
+    };
+    tabs.append(pick);
+
+    const body = document.createElement("div");
+    body.className = "tab-body";
+    const about = document.createElement("p");
+    about.textContent = tab.about;
+    const press = document.createElement("button");
+    press.className = "text-button";
+    press.onclick = () => change(tab.press!());
+    const sliders = tab.sliders.map(([name, min, max, key]) => logSlider(name, min, max, () => physics[key], (value) => change({ [key]: value })));
+    body.append(about, press, ...sliders.map((slider) => slider.row));
+    panel.append(body);
+
+    physicsShown.push(() => {
+      pick.setAttribute("aria-selected", String(i === physicsTab));
+      // A dot marks the processes that are switched on.
+      pick.textContent = `${tab.name}${tab.on() ? "•" : ""}`;
+      body.hidden = i !== physicsTab;
+      press.textContent = tab.label!();
+      for (const slider of sliders) {
+        slider.row.classList.toggle("off", !tab.on());
         slider.show();
       }
     });
-  };
-
-  line(() => `${tick(physics.gravity)} gravity`, () => ({ gravity: !physics.gravity }), () => physics.gravity, [["strength", 0.1, 10, "strength"]]);
-  line(() => `${tick(physics.hydro)} gas motion`, () => ({ hydro: !physics.hydro }), () => physics.hydro, []);
-  line(() => `${tick(physics.cooling)} cooling`, () => ({ cooling: !physics.cooling }), () => physics.cooling, [
-    ["rate", 0.1, 1000, "rate"],
-    ["floor", 0.001, 1, "floor"],
-  ]);
-  line(
-    () => `star formation:${physics.forming === "nothing" ? "off" : physics.forming}`,
-    () => ({ forming: next(["nothing", "stars", "sinks"] as const, physics.forming) }),
-    () => physics.forming !== "nothing",
-    [
-      ["density", 0.1, 1000, "dense"],
-      ["efficiency", 0.01, 1, "efficiency"],
-    ],
-  );
-  line(
-    () => `feedback:${physics.feedback}`,
-    () => ({ feedback: next(["off", "heat", "kick"] as const, physics.feedback) }),
-    () => physics.feedback !== "off",
-    [["energy", 0.1, 100, "energy"]],
-  );
+  });
 }
 
 // Everything the panels draw from now exists.
@@ -924,11 +1021,18 @@ async function start() {
   let count = 0;
   let since = performance.now();
   let last = performance.now();
+  /** Steps due but not yet taken; the fraction carries over to the next frame. */
+  let owed = 0;
   const frame = (now: number) => {
-    if (stroke && !busy) paintStroke(Math.min(0.05, (now - last) / 1000));
+    const elapsed = Math.min(0.05, (now - last) / 1000);
     last = now;
+    if (stroke && !busy) paintStroke(elapsed);
     showRing();
-    if (playing && !busy) sim!.step(STEPS_PER_FRAME * speed);
+    owed = Math.min(MOST_STEPS, owed + STEPS_PER_SECOND * speed * elapsed);
+    // A frame that ran long gets fewer steps, not more, so a heavy scene slows down rather than seizing up.
+    const steps = Math.min(Math.floor(owed), elapsed > 0.025 ? 2 : MOST_STEPS);
+    if (playing && !busy) sim!.step(steps);
+    owed = Math.min(owed - steps, 1);
     if (count++ % 6 === 0) {
       void sim!.readClock().then(() => {
         showTime();
@@ -938,7 +1042,7 @@ async function start() {
       });
     }
 
-    renderer!.draw(layers, scene().gamma, faint, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
+    renderer!.draw(layers, physics.gamma, faint, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
     $("status-zoom").textContent = `zoom ×${(fitScale() / view.scale).toFixed(1)}`;
     frames++;
     if (now - since >= 500) {

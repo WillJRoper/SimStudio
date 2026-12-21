@@ -19,11 +19,11 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 |---|---|
 | Zoom | scroll wheel, trackpad pinch, two-finger pinch |
 | Pan | space + drag, middle-button drag, two-finger drag |
-| Run | `play`, `step` (a short burst) and speed buttons, bottom left |
+| Run | `play`, `step` (a short burst) and speed buttons, bottom left. The status bar shows the time and the solver's time step: fast or hot gas shrinks the step and the clock slows |
 | Paint | drag on the canvas with the main button or one finger; `blank canvas` is the scene to start from |
 | Tool, material, options | tool column: tool grid, then swatches (gas, stars, dark matter, black hole), then the tool's settings |
 | Physics | `[ ] physics` opens the panel: switch each process and set its strength |
-| Scene | `scene:` button, top right |
+| Scene | `scene:` button, top right; `new` clears everything to a blank canvas |
 | What is shown | `view:` steps through presets; `[ ] layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range |
 
 ## Tools
@@ -41,14 +41,13 @@ With the black hole swatch, a click places one black hole of the chosen mass. Th
 
 ## Physics
 
-Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` starts with cooling, star formation and feedback on.
+`[ ] physics` opens a panel with one tab per process; a dot marks those switched on. Each has a switch and sliders, and a value can be typed in place of dragging. Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` starts with cooling, star formation and feedback on.
 
-| Process | Does |
+| Tab | Does |
 |---|---|
 | gravity | self-gravity of gas and particles together; `strength` is the gravitational constant |
-| gas motion | off, the gas stays as it is and only its pull is felt |
-| cooling | gas radiates heat, faster where dense, down to the `floor` temperature |
-| star formation | gas above `density` that is flowing together turns into `stars`, a share (`efficiency`) each free-fall time, or into `sinks` that go on swallowing the gas around them |
-| feedback | new stars, and sinks and black holes as they grow, give `energy` per unit mass back to the gas as `heat` or as an outward `kick` |
-
-Star formation needs gravity on. A black hole is a sink: it swallows nearby gas, faster the colder the gas.
+| fluid | gas motion; off, the gas stays as it is and only its pull is felt. `stiffness` is the adiabatic index |
+| cooling | gas radiates heat, faster where dense, down to the `coldest` temperature |
+| stars | gas `above density` that is flowing together turns into stars of `star mass`, a `share` each free-fall time, or into sinks that go on swallowing gas. Needs gravity |
+| black holes | sinks and painted black holes swallow gas within `reach`, faster the heavier they are and the colder the gas; `appetite` scales the rate |
+| feedback | new stars, and black holes as they feed, give energy per unit mass back to the gas as heat or as an outward kick, over the time `given out over` |

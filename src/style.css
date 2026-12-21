@@ -196,11 +196,38 @@ main {
   gap: 2px;
 }
 
+.option label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 6px;
+}
+
 .option input,
 .option select {
   width: 100%;
   margin: 0;
   accent-color: var(--mint);
+}
+
+/* The typed value: plain until it is hovered or in use. */
+.option input[type="number"] {
+  width: 52px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: right;
+  appearance: textfield;
+}
+
+.option input[type="number"]:hover,
+.option input[type="number"]:focus {
+  border-color: var(--ink);
+  background: var(--well);
 }
 
 .option select {
@@ -338,17 +365,41 @@ main {
 .physics {
   top: 14px;
   left: 14px;
-  display: grid;
-  grid-template-columns: auto 130px 130px;
-  align-items: end;
-  gap: 10px 14px;
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   font-size: 12px;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ink);
 }
 
 .physics .text-button {
   height: 24px;
   padding: 0;
   text-align: left;
+}
+
+.tabs [aria-selected="true"] {
+  font-weight: 700;
+  box-shadow: 0 2px 0 var(--coral);
+}
+
+.tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tab-body p {
+  margin: 0;
+  color: var(--mute);
 }
 
 .physics .off {
@@ -454,7 +505,8 @@ main {
 }
 
 /* Phones: DESIGN.md's phone column. */
-@media (max-width: 640px) {
+/* Narrow or short windows: phones either way up, and small desktop windows. */
+@media (max-width: 900px), (max-height: 480px) {
   .topbar {
     position: relative;
     height: 52px;
@@ -570,6 +622,15 @@ main {
     display: none;
   }
 
+  /* Room for the time and the time step side by side. */
+  .status {
+    gap: 8px;
+  }
+
+  .status .word-button {
+    padding: 0 10px;
+  }
+
   .colourbar {
     top: 8px;
     right: 8px;
@@ -605,12 +666,16 @@ main {
     bottom: 0;
     max-width: none;
     border-width: 1px 0 0;
-    grid-template-columns: auto 1fr 1fr;
-    gap: 6px 10px;
+    width: auto;
+    gap: 6px;
   }
 
   .physics .option {
     width: auto;
+  }
+
+  .tab-body p {
+    display: none;
   }
 
   .layers .layer-name {
@@ -638,4 +703,15 @@ main {
   .colourbar-body {
     height: 110px;
   }
+}
+
+/* The tool column is narrow, so its typed values are too. */
+.options input[type="number"] {
+  width: 42px;
+}
+
+/* The panels that open over the canvas sit above the colourbar. */
+.layers,
+.physics {
+  z-index: 1;
 }
