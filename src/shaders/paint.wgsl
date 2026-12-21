@@ -16,7 +16,7 @@ struct Brush {
 @group(0) @binding(4) var<storage, read_write> particles: array<Particle>;
 
 // Erased gas is thinned to this density, not to nothing: the solver needs something in every cell.
-const ERASED = 1e-3;
+const ERASED = 1e-5;
 
 // The shortest way from one point to another, which in a periodic box may be round the back.
 fn between(d: vec2f) -> vec2f {
@@ -63,7 +63,8 @@ fn gas(@builtin(global_invocation_id) id: vec3u) {
       // or moving, a wiped canvas would hold the time step down to a crawl.
       let thin = min(rho, ERASED);
       let warmth = min(u.w - 0.5 * dot(u.yz, u.yz) / rho, rho * heat) / rho;
-      u = mix(u, vec4f(thin, 0.0, 0.0, thin * max(warmth, 0.0)), soft);
+      // The eraser has a hard edge: everything inside the ring goes.
+      if (d < brush.radius) { u = vec4f(thin, 0.0, 0.0, thin * max(warmth, 0.0)); }
     }
   }
   textureStore(dst, c, u);
@@ -73,5 +74,5 @@ fn gas(@builtin(global_invocation_id) id: vec3u) {
 fn erase(@builtin(global_invocation_id) id: vec3u) {
   if (f32(id.x) >= params.count + params.born) { return; }
   let i = slot(id.x);
-  if (reach(particles[i].pos) < 0.75 * brush.radius) { particles[i].mass = 0.0; }
+  if (reach(particles[i].pos) < brush.radius) { particles[i].mass = 0.0; }
 }

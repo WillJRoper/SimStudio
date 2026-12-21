@@ -70,16 +70,17 @@ export function fillGas(state: Float32Array, cells: number[], density: number, t
   }
 }
 
-/** Particles at rest spread evenly through cells, to a surface density. */
+/**
+ * Particles at rest spread evenly through cells, to a surface density. A fill
+ * that would take more than a stamp's worth gets heavier particles instead.
+ */
 export function fillParticles(cells: number[], nx: number, cellsPerUnit: number, density: number, material: Material): Row[] {
-  const perCell = density / cellsPerUnit ** 2 / PARTICLE_MASS;
-  return cells.flatMap((cell) =>
-    Array.from({ length: roll(perCell) }, () => [
-      ((cell % nx) + Math.random()) / cellsPerUnit,
-      (Math.floor(cell / nx) + Math.random()) / cellsPerUnit,
-      0, 0, PARTICLE_MASS, kindOf(material),
-    ]),
-  );
+  const whole = (cells.length * density) / cellsPerUnit ** 2;
+  const count = Math.min(STAMP_LIMIT, roll(whole / PARTICLE_MASS));
+  return Array.from({ length: count }, () => {
+    const cell = cells[Math.floor(Math.random() * cells.length)];
+    return [((cell % nx) + Math.random()) / cellsPerUnit, (Math.floor(cell / nx) + Math.random()) / cellsPerUnit, 0, 0, whole / count, kindOf(material)];
+  });
 }
 
 /**
