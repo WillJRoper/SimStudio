@@ -8,7 +8,7 @@ import { initGpu, type Gpu } from "./gpu";
 import { COMPONENTS, defaultRange, PRESETS, PROPERTIES, startingLayers, type Component } from "./layers";
 import { FieldRenderer } from "./render";
 import { runChecks } from "./sim/check";
-import { GasSim } from "./sim/gas";
+import { GasSim, PLAIN, type Physics } from "./sim/gas";
 import { MAX_PARTICLES, PARTICLE_FLOATS } from "./sim/gravity";
 import { sample, SCENES } from "./sim/scenes";
 import { fillGas, fillParticles, flood, MATERIALS, PARTICLE_MASS, scatter, stamp, STAMPS, type Material, type Stamp } from "./tools";
@@ -258,6 +258,8 @@ function loadScene() {
     box = { ...grid.box, open: scene().open };
     const start = sample(scene(), grid.nx, grid.ny, grid.cells);
     sim.setState(start);
+    physics = { ...PLAIN, starMass: PARTICLE_MASS, gravity: !!scene().gravity, strength: scene().gravity ?? 1, ...scene().physics };
+    sim.setPhysics(physics);
 
     present.clear();
     present.add("gas");
@@ -268,7 +270,7 @@ function loadScene() {
       const p = start.particles!;
       mass += p[k + 4];
       motion += p[k + 4] * (p[k + 2] ** 2 + p[k + 3] ** 2);
-      present.add(start.particles![k + 5] === 1 ? "dark matter" : "stars");
+      present.add(p[k + 5] === 1 ? "dark matter" : "stars");
     }
     // A tenth of one typical particle per grid cell.
     faint = 0.1 * (count ? mass / count : PARTICLE_MASS) * grid.cells ** 2;
@@ -283,6 +285,7 @@ function loadScene() {
   }
   // Show all a scene has to offer when it has more than gas.
   applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
+  showPhysicsState();
   showTime();
 }
 
@@ -306,9 +309,19 @@ addEventListener("pointerdown", (e) => {
   $("menu").setAttribute("aria-expanded", "false");
 });
 
+// The layers and physics panels share a corner, so opening one closes the other.
 $("toggle-layers").onclick = () => {
   showLayers = !showLayers;
+  showPhysics &&= !showLayers;
   showLayerState();
+  showPhysicsState();
+};
+
+$("toggle-physics").onclick = () => {
+  showPhysics = !showPhysics;
+  showLayers &&= !showPhysics;
+  showLayerState();
+  showPhysicsState();
 };
 
 $("toggle-colourbar").onclick = () => {
@@ -477,14 +490,17 @@ canvas.addEventListener("pointerleave", () => (hover = null));
 
 type Point = [number, number];
 
-let material: Material = "gas";
+/** A black hole is one heavy sink, placed with a click rather than painted. */
+const SWATCHES = [...MATERIALS, "black hole"] as const;
+let material: (typeof SWATCHES)[number] = "gas";
 // The starting temperature is cool enough that painted gas neither bursts apart nor drops straight in.
-const options = { size: 8, density: 3, temperature: 0.05, stamp: "disc galaxy" as Stamp };
+const options = { size: 8, density: 3, temperature: 0.05, mass: 0.02, stamp: "disc galaxy" as Stamp };
 // Gas and particles are worth painting at very different densities, so each
 // material remembers its own and `options.density` follows the one in hand.
 const densities: Record<Material, number> = { gas: 3, stars: 100, "dark matter": 100 };
 const STAMP_MATERIAL: Record<Stamp, Material> = { "gas cloud": "gas", "star cluster": "stars", "disc galaxy": "stars", "dark halo": "dark matter" };
-const painted = (): Material => (tool() === "Stamp" ? STAMP_MATERIAL[options.stamp] : material);
+const painted = (): Material => (tool() === "Stamp" ? STAMP_MATERIAL[options.stamp] : material === "black hole" ? "stars" : material);
+const placingHole = () => material === "black hole" && ["Pencil", "Spray", "Bucket"].includes(tool());
 
 /** A press on the canvas in progress, for the tools that work by dragging. */
 let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null } | null = null;
@@ -502,20 +518,40 @@ const SLIDERS = [
   { key: "size", label: "size", min: 1, max: 64, tools: ["Spray", "Eraser"] },
   { key: "density", label: "density", min: 0.01, max: 300, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "temperature", label: "temperature", min: 0.01, max: 10, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
+  { key: "mass", label: "mass", min: 0.001, max: 1, tools: ["Pencil", "Spray", "Bucket"] },
 ] as const;
+
+/** A labelled slider on a log scale between its ends: its row, and a function that brings it up to date. */
+function logSlider(label: string, min: number, max: number, get: () => number, set: (value: number) => void) {
+  const row = document.createElement("label");
+  row.className = "option";
+  const text = document.createElement("span");
+  const input = document.createElement("input");
+  input.type = "range";
+  input.min = "0";
+  input.max = "1";
+  input.step = "0.005";
+  const span = Math.log(max / min);
+  input.oninput = () => set(min * Math.exp(Number(input.value) * span));
+  row.append(text, input);
+  const show = () => {
+    text.textContent = `${label} ${short(get())}`;
+    input.value = String(Math.log(get() / min) / span);
+  };
+  return { row, show };
+}
 const short = (value: number) => (value < 10 ? String(Number(value.toPrecision(2))) : String(Math.round(value)));
 const optionRows: { show(): void }[] = [];
 {
   const swatches = $("materials");
-  for (const name of [...MATERIALS, "black hole"]) {
+  for (const name of SWATCHES) {
     const swatch = document.createElement("button");
-    swatch.className = "swatch";
+    swatch.className = name === "black hole" ? "swatch hole" : "swatch";
     swatch.setAttribute("role", "radio");
-    swatch.disabled = name === "black hole";
-    swatch.title = swatch.disabled ? "black hole (not built yet)" : name;
-    swatch.setAttribute("aria-label", swatch.title);
+    swatch.title = name;
+    swatch.setAttribute("aria-label", name);
     swatch.onclick = () => {
-      material = name as Material;
+      material = name;
       showPainting();
     };
     swatches.append(swatch);
@@ -544,30 +580,28 @@ const optionRows: { show(): void }[] = [];
   });
 
   for (const slider of SLIDERS) {
-    const row = document.createElement("label");
-    row.className = "option";
-    const text = document.createElement("span");
-    const input = document.createElement("input");
-    input.type = "range";
-    input.min = "0";
-    input.max = "1";
-    input.step = "0.005";
-    const span = Math.log(slider.max / slider.min);
-    input.oninput = () => {
-      options[slider.key] = slider.min * Math.exp(Number(input.value) * span);
-      if (slider.key === "density") densities[painted()] = options.density;
-      showPainting();
-    };
-    row.append(text, input);
+    const { row, show } = logSlider(
+      slider.label,
+      slider.min,
+      slider.max,
+      () => options[slider.key],
+      (value) => {
+        options[slider.key] = value;
+        if (slider.key === "density") densities[painted()] = value;
+        showPainting();
+      },
+    );
     panel.append(row);
     optionRows.push({
       show() {
-        const used = (slider.tools as readonly string[]).includes(tool());
-        // Particles have a fixed mass and no temperature, so those settings are only for gas.
-        const forGas = slider.key === "temperature" || (slider.key === "density" && tool() === "Pencil");
-        row.hidden = !used || (forGas && !gasPainted());
-        text.textContent = `${slider.label} ${short(options[slider.key])}`;
-        input.value = String(Math.log(options[slider.key] / slider.min) / span);
+        let shown = (slider.tools as readonly string[]).includes(tool());
+        // A black hole has a mass and nothing else. Other particles have a fixed
+        // mass and no temperature, so those settings are only for gas.
+        if (slider.key === "mass") shown &&= placingHole();
+        else if (placingHole()) shown = false;
+        else if (slider.key === "temperature" || (slider.key === "density" && tool() === "Pencil")) shown &&= gasPainted();
+        row.hidden = !shown;
+        show();
       },
     });
   }
@@ -581,7 +615,7 @@ function showPainting() {
   const swatches = $("materials");
   swatches.classList.toggle("off", !usesMaterial);
   [...swatches.querySelectorAll<HTMLElement>(".swatch")].forEach((swatch, i) => {
-    swatch.setAttribute("aria-checked", String(MATERIALS[i] === material));
+    swatch.setAttribute("aria-checked", String(SWATCHES[i] === material));
     // A material's swatch is the colour map it is drawn with.
     if (MATERIALS[i]) swatch.style.background = cssGradient(layers[MATERIALS[i]].map);
   });
@@ -599,7 +633,7 @@ function note(text: string) {
 }
 
 function showCount() {
-  const count = sim!.gravity.count;
+  const count = sim!.particleCount;
   $("status-grid").textContent = `${sim!.nx} × ${sim!.ny}${count ? `  ${count} particles` : ""}`;
 }
 
@@ -655,7 +689,7 @@ async function put(rows: number[][]) {
   placed.forEach((row, i) => data.set(row, i * PARTICLE_FLOATS));
   sim!.addParticles(data);
   showCount();
-  if (placed.some((row) => row[5] === 0)) reveal("stars");
+  if (placed.some((row) => row[5] !== 1)) reveal("stars");
   if (placed.some((row) => row[5] === 1)) reveal("dark matter");
 }
 
@@ -678,7 +712,7 @@ async function fill(at: Point) {
       sim!.writeState(state);
       reveal("gas");
     } else {
-      await put(fillParticles(cells, sim!.nx, sim!.cellsPerUnit, options.density, material));
+      await put(fillParticles(cells, sim!.nx, sim!.cellsPerUnit, options.density, painted()));
     }
   } finally {
     busy = false;
@@ -709,7 +743,8 @@ async function pick(at: Point) {
 function beginStroke(at: Point) {
   if (!sim || busy || !WORKING.includes(tool())) return;
   const point = world(at);
-  if (tool() === "Bucket") void fill(point);
+  if (placingHole()) void put([[...point, 0, 0, options.mass, 2]]);
+  else if (tool() === "Bucket") void fill(point);
   else if (tool() === "Eyedropper") void pick(point);
   else stroke = { from: point, at, down: at, origin: point, placed: null };
 }
@@ -731,7 +766,7 @@ function endStroke() {
       void put(stamp(options.stamp, origin, radius, options.density, scene().gravity ?? 0));
     }
   }
-  if (tool() === "Eraser" && sim && !busy && sim.gravity.count > 0) {
+  if (tool() === "Eraser" && sim && !busy && sim.particleCount > 0) {
     // Close the gaps the eraser left, so the count is true and the room is free again.
     busy = true;
     void sim
@@ -763,7 +798,7 @@ function paintStroke(seconds: number) {
     else sim!.paint({ ...brush, mode: "set", radius: 1.5 * cell() });
     reveal("gas");
   } else if (tool() === "Spray") {
-    void put(scatter(from, to, radius, options.density * Math.PI * radius ** 2 * seconds * SPRAY_RATE, material));
+    void put(scatter(from, to, radius, options.density * Math.PI * radius ** 2 * seconds * SPRAY_RATE, painted()));
   } else {
     // The pencil places single particles, a cell and a half apart along the stroke.
     const gap = 1.5 * cell();
@@ -774,14 +809,14 @@ function paintStroke(seconds: number) {
       dots.push(last);
     }
     stroke!.placed = last;
-    void put(dots.flatMap((dot) => scatter(dot, dot, 0, PARTICLE_MASS, material)));
+    void put(dots.flatMap((dot) => scatter(dot, dot, 0, PARTICLE_MASS, painted())));
   }
 }
 
 /** The ring that shows where and how wide the tool will paint. */
 function showRing() {
   const ring = $("brush");
-  const sized = ["Spray", "Eraser", "Stamp"].includes(tool());
+  const sized = ["Spray", "Eraser", "Stamp"].includes(tool()) && !placingHole();
   const centre = stroke && tool() === "Stamp" ? stroke.down : hover;
   ring.hidden = !sized || !centre || !sim;
   if (ring.hidden) return;
@@ -789,6 +824,69 @@ function showRing() {
   ring.style.left = `${centre![0] - radius}px`;
   ring.style.top = `${centre![1] - radius}px`;
   ring.style.width = ring.style.height = `${2 * radius}px`;
+}
+
+// --- Physics ---------------------------------------------------------------
+
+let physics: Physics = PLAIN;
+let showPhysics = false;
+const physicsLines: (() => void)[] = [];
+
+/** Bring the physics panel in step with the settings. */
+function showPhysicsState() {
+  $("physics").hidden = !showPhysics;
+  $("toggle-physics").textContent = `${showPhysics ? "[x]" : "[ ]"} physics`;
+  physicsLines.forEach((show) => show());
+}
+
+{
+  type Strength = "strength" | "rate" | "floor" | "dense" | "efficiency" | "energy";
+  const panel = $("physics");
+  const change = (changed: Partial<Physics>) => {
+    physics = { ...physics, ...changed };
+    sim?.setPhysics(physics);
+    showPhysicsState();
+  };
+  const tick = (on: boolean) => (on ? "[x]" : "[ ]");
+  const next = <T>(all: readonly T[], now: T) => all[(all.indexOf(now) + 1) % all.length];
+
+  /** One line of the panel: a button that switches something, then up to two sliders that tune it. */
+  const line = (label: () => string, press: () => Partial<Physics>, on: () => boolean, sliders: [string, number, number, Strength][]) => {
+    const button = document.createElement("button");
+    button.className = "text-button";
+    button.onclick = () => change(press());
+    const tuned = sliders.map(([name, min, max, key]) => logSlider(name, min, max, () => physics[key], (value) => change({ [key]: value })));
+    panel.append(button, ...tuned.map((slider) => slider.row), ...Array.from({ length: 2 - tuned.length }, () => document.createElement("span")));
+    physicsLines.push(() => {
+      button.textContent = label();
+      for (const slider of tuned) {
+        slider.row.classList.toggle("off", !on());
+        slider.show();
+      }
+    });
+  };
+
+  line(() => `${tick(physics.gravity)} gravity`, () => ({ gravity: !physics.gravity }), () => physics.gravity, [["strength", 0.1, 10, "strength"]]);
+  line(() => `${tick(physics.hydro)} gas motion`, () => ({ hydro: !physics.hydro }), () => physics.hydro, []);
+  line(() => `${tick(physics.cooling)} cooling`, () => ({ cooling: !physics.cooling }), () => physics.cooling, [
+    ["rate", 0.1, 1000, "rate"],
+    ["floor", 0.001, 1, "floor"],
+  ]);
+  line(
+    () => `star formation:${physics.forming === "nothing" ? "off" : physics.forming}`,
+    () => ({ forming: next(["nothing", "stars", "sinks"] as const, physics.forming) }),
+    () => physics.forming !== "nothing",
+    [
+      ["density", 0.1, 1000, "dense"],
+      ["efficiency", 0.01, 1, "efficiency"],
+    ],
+  );
+  line(
+    () => `feedback:${physics.feedback}`,
+    () => ({ feedback: next(["off", "heat", "kick"] as const, physics.feedback) }),
+    () => physics.feedback !== "off",
+    [["energy", 0.1, 100, "energy"]],
+  );
 }
 
 // Everything the panels draw from now exists.
@@ -831,7 +929,14 @@ async function start() {
     last = now;
     showRing();
     if (playing && !busy) sim!.step(STEPS_PER_FRAME * speed);
-    if (count++ % 6 === 0) sim!.readClock().then(showTime);
+    if (count++ % 6 === 0) {
+      void sim!.readClock().then(() => {
+        showTime();
+        showCount();
+        // The first star the gas makes brings the stars layer up.
+        if (sim!.gravity.born > 0 && !present.has("stars")) reveal("stars");
+      });
+    }
 
     renderer!.draw(layers, scene().gamma, faint, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
     $("status-zoom").textContent = `zoom ×${(fitScale() / view.scale).toFixed(1)}`;

@@ -172,9 +172,9 @@ main {
   outline-offset: 1px;
 }
 
-.swatch:disabled {
-  opacity: 0.3;
-  cursor: default;
+/* The black hole: a dark disc with a bright rim. */
+.swatch.hole {
+  background: radial-gradient(circle closest-side, #000 55%, var(--coral) 60% 80%, var(--well) 85%);
 }
 
 .materials .caption {
@@ -332,6 +332,26 @@ main {
 }
 
 .layers .off {
+  opacity: 0.45;
+}
+
+.physics {
+  top: 14px;
+  left: 14px;
+  display: grid;
+  grid-template-columns: auto 130px 130px;
+  align-items: end;
+  gap: 10px 14px;
+  font-size: 12px;
+}
+
+.physics .text-button {
+  height: 24px;
+  padding: 0;
+  text-align: left;
+}
+
+.physics .off {
   opacity: 0.45;
 }
 
@@ -575,6 +595,22 @@ main {
 
   .layers .head {
     display: none;
+  }
+
+  /* So does the physics panel. */
+  .physics {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-width: none;
+    border-width: 1px 0 0;
+    grid-template-columns: auto 1fr 1fr;
+    gap: 6px 10px;
+  }
+
+  .physics .option {
+    width: auto;
   }
 
   .layers .layer-name {

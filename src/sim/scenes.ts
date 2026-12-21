@@ -3,7 +3,7 @@
  * given, whose longer side has length 1.
  */
 import type { Box } from "../view";
-import type { Start } from "./gas";
+import type { Physics, Start } from "./gas";
 import { PARTICLE_FLOATS } from "./gravity";
 
 export type FieldName = "density" | "temperature" | "speed";
@@ -20,6 +20,8 @@ export interface Scene {
   open?: boolean;
   /** Gravitational constant; gravity is off without it. */
   gravity?: number;
+  /** Physics switched on or tuned beyond gravity, which `gravity` sets. */
+  physics?: Partial<Physics>;
   /** Primitive gas state (density, vx, vy, pressure) at a point in the box. */
   at(x: number, y: number, box: Box): [number, number, number, number];
   /** Particles as (x, y, vx, vy, mass, kind) each; kind is 0 for stars, 1 for dark matter. */
@@ -81,6 +83,9 @@ function haloes(box: Box, gravity: number) {
   return { a: 0.05 * size, spread, at };
 }
 
+/** Wavenumber and two phases for each swirl stirring the stellar nursery. */
+const SWIRLS = [1, 2, 3, 4, 5].map((k) => [k, 2 * Math.PI * Math.random(), 2 * Math.PI * Math.random()]);
+
 export const SCENES: Scene[] = [
   {
     // Kelvin-Helmholtz instability: a dense band sliding through thinner gas,
@@ -124,6 +129,30 @@ export const SCENES: Scene[] = [
       const rho = 0.01 + 12 * Math.exp(-r2 / (2 * size * size)) * (1 + 0.3 * (Math.random() - 0.5));
       // Cold enough to fall in to a tenth of its size, warm enough that the core stays many cells across.
       return [rho, 0, 0, 0.02 * rho];
+    },
+  },
+  {
+    // A wide, cool, stirred cloud. It breaks into clumps that cool and turn
+    // into stars, and the young stars heat the gas around them and blow it apart.
+    name: "stellar nursery",
+    gamma: 5 / 3,
+    gravity: 1,
+    open: true,
+    logDensity: true,
+    physics: { cooling: true, forming: "stars", feedback: "heat" },
+    ranges: { density: [0.01, 100], temperature: [0, 2], speed: [0, 1.5] },
+    at(x, y, box) {
+      const size = 0.2 * Math.min(box.lx, box.ly);
+      const r2 = (x - box.lx / 2) ** 2 + (y - box.ly / 2) ** 2;
+      // Swirls a few to the cloud, different every time.
+      let vx = 0;
+      let vy = 0;
+      for (const [k, a, b] of SWIRLS) {
+        vx += (0.25 / k) * Math.sin((k * y) / size + a);
+        vy += (0.25 / k) * Math.sin((k * x) / size + b);
+      }
+      const rho = 0.01 + 4 * Math.exp(-r2 / (2 * size * size));
+      return [rho, vx, vy, 0.02 * rho];
     },
   },
   {

@@ -11,7 +11,7 @@ npm run build    # type check and static build into dist/
 
 Look and feel: `DESIGN.md`. Logo and icon drawings: `design/`.
 
-The solvers need a real GPU, so their checks (shock tube against the exact solution, mass conservation, gravitational potential of a density wave, energy of collapsing stars) run in the browser: open the app with `?check` on the address.
+The solvers need a real GPU, so their checks (shock tube against the exact solution, mass conservation with and without star formation, gravitational potential of a density wave, energy of collapsing stars) run in the browser: open the app with `?check` on the address.
 
 ## Controls
 
@@ -21,7 +21,8 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Pan | space + drag, middle-button drag, two-finger drag |
 | Run | `play`, `step` (a short burst) and speed buttons, bottom left |
 | Paint | drag on the canvas with the main button or one finger; `blank canvas` is the scene to start from |
-| Tool, material, options | tool column: tool grid, then swatches (gas, stars, dark matter), then the tool's settings |
+| Tool, material, options | tool column: tool grid, then swatches (gas, stars, dark matter, black hole), then the tool's settings |
+| Physics | `[ ] physics` opens the panel: switch each process and set its strength |
 | Scene | `scene:` button, top right |
 | What is shown | `view:` steps through presets; `[ ] layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range |
 
@@ -36,4 +37,18 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | eyedropper | takes the gas density and temperature under the click as the paint |
 | stamp | drops a gas cloud, star cluster, disc galaxy or dark halo; drag to size it |
 
-The other tools in the grid are not built yet.
+With the black hole swatch, a click places one black hole of the chosen mass. The other tools in the grid are not built yet.
+
+## Physics
+
+Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` starts with cooling, star formation and feedback on.
+
+| Process | Does |
+|---|---|
+| gravity | self-gravity of gas and particles together; `strength` is the gravitational constant |
+| gas motion | off, the gas stays as it is and only its pull is felt |
+| cooling | gas radiates heat, faster where dense, down to the `floor` temperature |
+| star formation | gas above `density` that is flowing together turns into `stars`, a share (`efficiency`) each free-fall time, or into `sinks` that go on swallowing the gas around them |
+| feedback | new stars, and sinks and black holes as they grow, give `energy` per unit mass back to the gas as `heat` or as an outward `kick` |
+
+Star formation needs gravity on. A black hole is a sink: it swallows nearby gas, faster the colder the gas.
