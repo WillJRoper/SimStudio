@@ -41,7 +41,7 @@ function bell(): number {
 }
 
 // Share of a clump's endless profile that falls inside its cut-off at 3a.
-const KEPT = 0.9;
+export const KEPT = 0.9;
 
 /**
  * A clump of particles that holds itself up against gravity: density falls as
@@ -51,7 +51,7 @@ const KEPT = 0.9;
  * near 1 a cold spinning disc. Rows are [x, y, vx, vy], most tightly bound
  * first, so the head of the list is a core that stays a core.
  */
-function clump(cx: number, cy: number, a: number, count: number, spread: number, turn = 0): number[][] {
+export function clump(cx: number, cy: number, a: number, count: number, spread: number, turn = 0): number[][] {
   const rows = Array.from({ length: count }, () => {
     const inside = KEPT * Math.random();
     const r = a * Math.sqrt(inside / (1 - inside));
@@ -143,6 +143,18 @@ export const SCENES: Scene[] = [
       const count = 20000;
       const radius = 0.3 * Math.min(box.lx, box.ly);
       return disc(box.lx / 2, box.ly / 2, radius, count).map(([x, y]) => [x, y, 0, 0, 1 / count, 0]);
+    },
+  },
+  {
+    // Nothing but thin warm gas, with gravity on: somewhere to paint.
+    name: "blank canvas",
+    gamma: 5 / 3,
+    gravity: 1,
+    open: true,
+    logDensity: true,
+    ranges: { density: [0.003, 30], temperature: [0, 8], speed: [0, 1.5] },
+    at() {
+      return [0.01, 0, 0, 0.04];
     },
   },
   {
