@@ -20,6 +20,8 @@ struct Cell {
 
 // Pressure steps above this mark a shock.
 const SHOCK = 0.5;
+// Density or pressure steps above this mark a cliff.
+const CLIFF = 8.0;
 
 // The cell that stands in for `c` when it lies off the grid.
 fn inGrid(c: vec2i) -> vec2i {
@@ -75,11 +77,21 @@ fn cell(c: vec2i) -> Cell {
   let x1 = load(c + vec2i(1, 0));
   let y0 = load(c - vec2i(0, 1));
   let y1 = load(c + vec2i(0, 1));
-  let sx = limit(w - x0, x1 - w);
-  let sy = limit(w - y0, y1 - w);
+  var sx = limit(w - x0, x1 - w);
+  var sy = limit(w - y0, y1 - w);
   let high = max(max(x0.w, x1.w), max(y0.w, y1.w));
   let low = min(min(x0.w, x1.w), min(y0.w, y1.w));
   let jump = max(high - w.w, w.w - low) / min(low, w.w);
+
+  // At a cliff, where a neighbour is many times denser or at many times the
+  // pressure, sloped cells can overshoot into negative density. Flat cells
+  // cannot, so there the scheme drops to first order.
+  let dense = max(max(x0.x, x1.x), max(y0.x, y1.x));
+  let thin = min(min(x0.x, x1.x), min(y0.x, y1.x));
+  if (max(jump, max(dense - w.x, w.x - thin) / min(thin, w.x)) > CLIFF) {
+    sx = vec4f(0.0);
+    sy = vec4f(0.0);
+  }
 
   // Primitive-form Euler equations, with cell differences standing in for gradients.
   let g = params.gamma;
@@ -153,5 +165,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let fyLo = riemannY(floors(down.w + 0.5 * down.sy), floors(me.w - 0.5 * me.sy), max(down.jump, me.jump) > SHOCK);
   let fyHi = riemannY(floors(me.w + 0.5 * me.sy), floors(up.w - 0.5 * up.sy), max(me.jump, up.jump) > SHOCK);
 
-  textureStore(dst, c, stateAt(c) - params.dt * params.n * (fxHi - fxLo + fyHi - fyLo));
+  let u = stateAt(c) - params.dt * params.n * (fxHi - fxLo + fyHi - fyLo);
+
+  // Last line of defence: no cell is left with less than the least density or
+  // heat. A cell emptied that far starts again at rest, since what little
+  // momentum it kept would otherwise be a huge speed and stall the clock.
+  let rho = max(u.x, RHO_FLOOR);
+  let mom = select(vec2f(0.0), u.yz, u.x >= RHO_FLOOR);
+  let moving = 0.5 * dot(mom, mom) / rho;
+  let heat = max(u.w - moving, P_FLOOR / (params.gamma - 1.0));
+  textureStore(dst, c, vec4f(rho, mom, moving + heat));
 }
