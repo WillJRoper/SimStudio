@@ -28,10 +28,15 @@ export function logSlider(label: string, min: number, max: number, get: () => nu
     show();
   };
   head.append(label, typed);
-  row.append(head, input);
+  // The range is drawn as a row of blocks; the real control lies unseen over it.
+  const meter = document.createElement("div");
+  meter.className = "meter";
+  meter.append(input);
+  row.append(head, meter);
   const show = () => {
     if (document.activeElement !== typed) typed.value = short(get());
     input.value = String(Math.log(get() / min) / span);
+    meter.style.setProperty("--fill", `${100 * Number(input.value)}%`);
   };
   return { row, show };
 }

@@ -1,6 +1,7 @@
 // The layers panel: one row per component, built once and kept in step with the layers.
 
 import { MAP_NAMES, type MapName } from "../colourmaps";
+import { glyph } from "./glyphs";
 import { COMPONENTS, PROPERTIES, type Component, type Layers } from "../layers";
 
 /**
@@ -74,7 +75,7 @@ export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (com
     const cells = [visible, property, map, scale, ...bounds, reset];
     panel.append(...cells);
     rows.push(() => {
-      visible.textContent = `${layer.visible ? "[x]" : "[ ]"} ${component}`;
+      visible.innerHTML = `${layer.visible ? "[x]" : "[ ]"} ${glyph(component)} ${component}`;
       property.value = layer.property;
       map.value = layer.map;
       scale.textContent = layer.log ? "log" : "linear";
