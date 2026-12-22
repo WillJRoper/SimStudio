@@ -250,6 +250,17 @@ main {
 }
 
 /* The typed value: plain until it is hovered or in use. */
+.option .value {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.option .unit {
+  color: var(--mute);
+}
+
 .option input.number {
   width: 64px;
   padding: 0 2px;
@@ -713,11 +724,6 @@ main {
   }
 }
 
-/* The tool column is narrow, so its typed values are too. */
-.options input.number {
-  width: 52px;
-}
-
 /* The panels that open over the canvas sit above the colourbar. */
 .layers,
 .physics {
@@ -820,6 +826,26 @@ body {
 .meter:focus-within {
   outline: 2px solid var(--coral);
   outline-offset: 2px;
+}
+
+/* A segment with nothing to say takes no room. */
+.status > span:empty:not(.spacer) {
+  display: none;
+}
+
+.topbar .text-button[aria-haspopup][aria-expanded="true"]::after {
+  color: inherit;
+}
+
+/* An odd one out at the end of the scale choices takes the whole row. */
+.scale-list > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+/* A button that drops a menu says so. */
+.topbar .text-button[aria-haspopup]::after {
+  content: " ▾";
+  color: var(--mute);
 }
 
 /* The status line: segments parted by bars, a prompt for passing remarks. */
@@ -1148,7 +1174,7 @@ kbd {
   height: 35px;
 }
 
-.text-button[aria-expanded="true"]:not(.menu) {
+.text-button[aria-expanded="true"]:not(.menu):not(.process-name) {
   background: var(--ink);
   color: var(--panel);
 }
@@ -1234,19 +1260,18 @@ kbd {
 
 /* Whether the tape is at its newest moment or replaying an earlier one. */
 .tape::after {
-  content: "LIVE";
+  content: "live";
   position: absolute;
-  top: 0;
-  left: 4px;
-  font-size: 8px;
-  line-height: 10px;
-  letter-spacing: 0.1em;
+  top: 1px;
+  left: 6px;
+  font-size: 10px;
+  line-height: 12px;
   color: var(--coral);
   pointer-events: none;
 }
 
 .tape.back::after {
-  content: "REPLAY";
+  content: "replay";
   color: var(--mute);
 }
 
@@ -1329,8 +1354,8 @@ kbd {
 
 /* The scale panel: a list of scales, a custom one, and what it comes to. */
 .scale-list {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
   margin-bottom: 10px;
 }
@@ -1396,9 +1421,13 @@ kbd {
 }
 
 /* A setting's unit, after its name. */
-.option label span {
+.option label > span:first-child {
   flex: 1;
   min-width: 0;
+}
+
+.option .value {
+  flex: none;
 }
 
 .scale p {
@@ -1549,6 +1578,8 @@ kbd {
   padding: 8px 10px;
   font-size: 11px;
   cursor: pointer;
+  /* Never under the ruler in the other corner. */
+  max-width: calc(100% - 150px);
 }
 
 .colourbar-item {
@@ -1556,6 +1587,8 @@ kbd {
   flex-direction: column;
   gap: 3px;
   width: 240px;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .colourbar-name {
@@ -1573,13 +1606,6 @@ kbd {
 .colourbar-name svg {
   width: 14px;
   height: 14px;
-}
-
-.colourbar-name .text-button {
-  margin-left: auto;
-  height: 18px;
-  padding: 0 4px;
-  color: var(--mute);
 }
 
 .colourbar-bar {
@@ -1605,9 +1631,6 @@ kbd {
     width: 150px;
   }
 
-  .colourbar-name .text-button {
-    display: none;
-  }
 }
 
 /* A phone on its side: too short to stack everything, so the tools stand in a column beside the canvas,
@@ -1643,6 +1666,16 @@ kbd {
     min-width: 0;
     max-width: 200px;
     margin-bottom: 8px;
+  }
+
+  /* Too narrow for a name and its value side by side. */
+  .tools .option label {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .tools .option .value {
+    margin-left: -3px;
   }
 }
 

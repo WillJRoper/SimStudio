@@ -192,8 +192,7 @@ function showLayerState() {
     const tick = (value: number) => (label ? compact(value * per) : format(value));
     const ticks = [0, 1, 2].map((k) => `<span>${tick(log ? lo * (hi / lo) ** (k / 2) : lo + ((hi - lo) * k) / 2)}</span>`);
     return `<div class="colourbar-item">
-      <div class="colourbar-name">${glyph(component)}<span>${component} ${property}${label ? ` (${label})` : ""}</span>
-        <button class="text-button" data-component="${component}" title="Change the colour map" aria-label="Change colour map for ${component}">${map}</button></div>
+      <div class="colourbar-name">${glyph(component)}<span>${component} ${property}${label ? ` (${label})` : ""}</span></div>
       <div class="colourbar-bar" style="background:${cssGradient(map)}"></div>
       <div class="colourbar-ticks">${ticks.join("")}</div>
     </div>`;
@@ -343,15 +342,8 @@ function toggleColourbar() {
   showLayerState();
 }
 
-// Clicking a colourbar's map name steps that layer to the next colour map; the rest of it opens the layers panel.
-$("colourbar").onclick = (e) => {
-  const component = (e.target as HTMLElement).dataset.component as Component | undefined;
-  // Anywhere else on a colourbar opens the layers panel, where it can be changed.
-  if (!component) return void (showLayers || togglePanel("layers"));
-  const layer = layers[component];
-  layer.map = MAP_NAMES[(MAP_NAMES.indexOf(layer.map) + 1) % MAP_NAMES.length];
-  showLayerState();
-};
+// A colourbar opens the layers panel, where its map and range are set.
+$("colourbar").onclick = () => void (showLayers || togglePanel("layers"));
 
 // ponytail: cycling through scenes stands in for the preset gallery.
 function pickScene(index: number) {
@@ -469,7 +461,6 @@ menu($("file"), () => [
   { label: "save picture", rule: true, run: () => (wantPicture = true) },
   { label: recorder ? "stop recording" : "record video", run: toggleVideo },
   { label: "copy link", rule: true, run: () => void copyLink() },
-  { label: "show the tour", rule: true, run: () => tour(TOUR) },
 ]);
 
 // The tour of the page. On a narrow screen the top bar's buttons are folded into the menu button.
@@ -1558,7 +1549,8 @@ const showScalePanel = scalePanel(
           `box        ${units.tell("length", box.lx)} × ${units.tell("length", box.ly)}`,
           `one cell   ${units.tell("length", sim ? 1 / sim.cellsPerUnit : 0)}`,
           `a particle ${units.tell("mass", PARTICLE_MASS)}`,
-          `speeds in  ${units.of("speed").label}, temperatures in K`,
+          `speeds     in ${units.of("speed").label}`,
+          `heat       as a temperature in K`,
         ]
       : ["Lengths, masses and times read in the solver's own units."],
   }),
@@ -1654,7 +1646,7 @@ async function start() {
     showRuler();
     frames++;
     if (now - since >= 500) {
-      $("status-fps").innerHTML = keyed("fps", Math.round((frames * 1000) / (now - since)));
+      if (import.meta.env.DEV) $("status-fps").innerHTML = keyed("fps", Math.round((frames * 1000) / (now - since)));
       frames = 0;
       since = now;
     }

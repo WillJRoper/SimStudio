@@ -113,7 +113,7 @@ export function tour(stops: Stop[]) {
     const target = targets[shown[step]];
     text.textContent = stops[shown[step]].say;
     count.textContent = `${step + 1}/${shown.length}`;
-    back.disabled = step === 0;
+    back.hidden = step === 0;
     next.textContent = step === shown.length - 1 ? "done" : "next";
     const at = target?.getBoundingClientRect();
     // With nothing to point at, the ring shrinks to nothing in the middle and dims the whole page.

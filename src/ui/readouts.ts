@@ -79,7 +79,7 @@ export function readoutsPanel(panel: HTMLElement): (shown: Shown) => void {
 
   const colour = (name: string) => getComputedStyle(panel).getPropertyValue(name);
   const write = (ctx: CanvasRenderingContext2D, text: string, x: number, y: number, align: CanvasTextAlign = "left", name = "--mute") => {
-    ctx.font = "10px ui-monospace, monospace";
+    ctx.font = `10px ${getComputedStyle(panel).fontFamily}`;
     ctx.textAlign = align;
     ctx.fillStyle = colour(name);
     ctx.fillText(text, x, y);
@@ -146,7 +146,7 @@ export function readoutsPanel(panel: HTMLElement): (shown: Shown) => void {
       const x = left + along(shown.dense, PHASE.density) * w;
       ctx.fillStyle = colour("--gold");
       ctx.fillRect(x, 2, 1, h);
-      write(ctx, "stars can form →", x - 4, h / 2, "right", "--gold");
+      write(ctx, "stars can form →", x - 4, 26, "right", "--gold");
     }
     // The four corners, in words.
     write(ctx, "hot, thin", left + 3, 12);

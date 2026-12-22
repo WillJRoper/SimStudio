@@ -47,7 +47,13 @@ export function logSlider(
     typed.blur();
     show();
   };
-  head.append(name, typed);
+  // The unit follows the value, so the name keeps to one line.
+  const value = document.createElement("span");
+  value.className = "value";
+  const suffix = document.createElement("span");
+  suffix.className = "unit";
+  value.append(typed, suffix);
+  head.append(name, value);
   // The range is drawn as a row of blocks; the real control lies unseen over it.
   const meter = document.createElement("div");
   meter.className = "meter";
@@ -55,8 +61,11 @@ export function logSlider(
   row.append(head, meter);
   const show = () => {
     const shown = unit?.() ?? { label: "", per: 1 };
-    name.textContent = shown.label ? `${label} (${shown.label})` : label;
+    name.textContent = label;
+    suffix.textContent = shown.label;
     if (document.activeElement !== typed) typed.value = compact(get() * shown.per);
+    // As wide as what it holds, so the unit sits against it.
+    typed.style.width = `calc(${Math.max(2, typed.value.length)}ch + 6px)`;
     const along = Math.min(1, Math.max(0, Math.log(get() / min) / span));
     input.value = String(along);
     meter.style.setProperty("--fill", `${100 * along}%`);
