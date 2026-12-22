@@ -13,8 +13,6 @@ export interface Grid {
 
 /** Values per particle; position, velocity and mass come first. */
 const FLOATS = 8;
-/** Density left behind where gas is moved away, as the eraser leaves. */
-const THIN = 1e-5;
 
 /** A disc as a region: the outline the tools use when nothing is selected. */
 export const disc = ([x, y]: Point, radius: number): Point[] =>
@@ -86,8 +84,10 @@ export function kick(state: Float32Array, particles: Float32Array, grid: Grid, r
 }
 
 /**
- * Carry the gas and particles in a region across by `offset`, leaving thin gas
- * behind. Gas moves by whole cells; the offset actually used is returned.
+ * Carry the gas and particles in a region across by `offset`. What is left
+ * behind is still gas like the thinnest that was lifted, which stands for the
+ * surroundings: a vacuum there would pull everything round it in.
+ * Gas moves by whole cells; the offset actually used is returned.
  * What leaves an open box is lost.
  */
 export function move(state: Float32Array, particles: Float32Array, grid: Grid, region: Point[], offset: Point): Point {
@@ -96,11 +96,9 @@ export function move(state: Float32Array, particles: Float32Array, grid: Grid, r
   const used: Point = [di / cellsPerUnit, dj / cellsPerUnit];
 
   const lifted = cellsIn(region, grid).map(({ k }) => ({ k, gas: state.slice(k, k + 4) }));
-  for (const { k, gas } of lifted) {
-    const thin = Math.min(gas[0], THIN);
-    const heat = Math.max(gas[3] - (0.5 * (gas[1] * gas[1] + gas[2] * gas[2])) / gas[0], 0) / gas[0];
-    state.set([thin, 0, 0, thin * heat], k);
-  }
+  const thinnest = lifted.reduce((least, each) => (each.gas[0] < least[0] ? each.gas : least), lifted[0]?.gas ?? new Float32Array(4));
+  const heat = Math.max(thinnest[3] - (0.5 * (thinnest[1] ** 2 + thinnest[2] ** 2)) / thinnest[0], 0);
+  for (const { k } of lifted) state.set([thinnest[0], 0, 0, heat], k);
   for (const { k, gas } of lifted) {
     let [i, j] = [((k / 4) % nx) + di, Math.floor(k / 4 / nx) + dj];
     if (!open) [i, j] = [((i % nx) + nx) % nx, ((j % ny) + ny) % ny];

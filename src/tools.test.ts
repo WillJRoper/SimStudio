@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { fillGas, flood, stamp } from "./tools";
+import { fillGas, flood, scatter, stamp } from "./tools";
 
 // A 4 × 3 grid of thin gas with a dense wall down column 2.
 const NX = 4;
@@ -24,4 +24,11 @@ test("a stamp carries the mass its size and density call for", () => {
   const mass = rows.reduce((sum, row) => sum + row[4], 0);
   expect(mass).toBeCloseTo(0.9 * 100 * Math.PI * 0.03 ** 2, 6);
   expect(rows.every((row) => Math.hypot(row[0] - 0.5, row[1] - 0.5) <= 0.09 + 1e-9)).toBe(true);
+});
+
+test("a spray too dense for its limit keeps its mass in fewer, heavier particles", () => {
+  const rows = scatter([0, 0], [1, 0], 0.1, 1, "stars", 100);
+  expect(rows.length).toBeGreaterThan(90);
+  expect(rows.length).toBeLessThan(110);
+  expect(rows.reduce((sum, row) => sum + row[4], 0)).toBeCloseTo(rows.length / 100, 6);
 });

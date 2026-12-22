@@ -22,16 +22,20 @@ const kindOf = (material: Material) => (material === "dark matter" ? 1 : 0);
 /** A whole number near `expected`, right on average. */
 const roll = (expected: number) => Math.floor(expected + Math.random());
 
-/** Particles at rest scattered evenly under a stroke from `a` to `b`, `mass` in total. */
-export function scatter(a: Point, b: Point, radius: number, mass: number, material: Material): Row[] {
-  return Array.from({ length: roll(mass / PARTICLE_MASS) }, () => {
+/**
+ * Particles at rest scattered evenly under a stroke from `a` to `b`, `mass` in
+ * total. More than `most` of them would be needed: they are made heavier instead.
+ */
+export function scatter(a: Point, b: Point, radius: number, mass: number, material: Material, most = Infinity): Row[] {
+  const each = Math.max(PARTICLE_MASS, mass / Math.max(most, 1e-9));
+  return Array.from({ length: roll(mass / each) }, () => {
     const along = Math.random();
     const r = radius * Math.sqrt(Math.random());
     const angle = 2 * Math.PI * Math.random();
     return [
       a[0] + along * (b[0] - a[0]) + r * Math.cos(angle),
       a[1] + along * (b[1] - a[1]) + r * Math.sin(angle),
-      0, 0, PARTICLE_MASS, kindOf(material),
+      0, 0, each, kindOf(material),
     ];
   });
 }

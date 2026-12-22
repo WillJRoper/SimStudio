@@ -29,8 +29,10 @@ test("move carries gas and particles, wrapping round a periodic box", () => {
   const used = move(state, particles, grid, square, [0.74, 0]);
   expect(used).toEqual([0.75, 0]);
   expect(state[4 * (2 * 8 + 0)]).toBe(5);
-  expect(state[4 * (2 * 8 + 2)]).toBeCloseTo(1e-5);
+  // Left behind: gas like the thinnest that was lifted.
+  expect(state[4 * (2 * 8 + 2)]).toBe(1);
+  expect(state[4 * (2 * 8 + 2) + 3]).toBe(2);
   expect(particles[0]).toBeCloseTo(0.05);
-  // Four cells of 1 were overwritten by the square, and four left thin.
-  expect(mass(state)).toBeCloseTo(64 + 4 - 4, 3);
+  // In even surroundings nothing is gained or lost.
+  expect(mass(state)).toBeCloseTo(64 + 4, 3);
 });
