@@ -2,14 +2,15 @@
 
 import type { Physics } from "../sim/gas";
 import { keyed } from "./dom";
-import { logSlider } from "./slider";
+import { logSlider, type Shown } from "./slider";
+import type { Kind } from "../units";
 
 /**
  * Build the panel's tabs inside `panel`. `get` gives the settings as they
  * stand and `change` applies new ones. Returns a function that brings the
  * panel up to date with them.
  */
-export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (changed: Partial<Physics>) => void): () => void {
+export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (changed: Partial<Physics>) => void, unit: (kind: Kind, value: number) => Shown): () => void {
   let open = 0;
   const shown: (() => void)[] = [];
   const show = () => shown.forEach((each) => each());
@@ -18,8 +19,9 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
   const next = <T>(all: readonly T[], now: T) => all[(all.indexOf(now) + 1) % all.length];
 
   // One tab per process: what it is, its switch if it has one, and its
-  // strengths as [label, lowest, highest, setting].
-  const TABS: { name: string; about: string; label?: () => string; press?: () => Partial<Physics>; on: () => boolean; sliders: [string, number, number, Strength][] }[] = [
+  // strengths as [label, lowest, highest, setting], then the kind of quantity
+  // it is, if it has units, and how far a typed value may go if not a hundredfold.
+  const TABS: { name: string; about: string; label?: () => string; press?: () => Partial<Physics>; on: () => boolean; sliders: [string, number, number, Strength, Kind?, (readonly [number, number])?][] }[] = [
     {
       name: "gravity",
       about: "Everything pulls on everything else: gas, stars, dark matter and black holes.",
@@ -34,7 +36,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
       label: () => "gas moves",
       press: () => ({ hydro: !get().hydro }),
       on: () => get().hydro,
-      sliders: [["stiffness", 1.05, 2, "gamma"]],
+      sliders: [["stiffness", 1.05, 2, "gamma", undefined, [1.01, 3]]],
     },
     {
       name: "cooling",
@@ -44,7 +46,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
       on: () => get().cooling,
       sliders: [
         ["rate", 0.1, 1000, "rate"],
-        ["coldest", 0.001, 1, "floor"],
+        ["coldest", 0.001, 1, "floor", "temperature"],
       ],
     },
     {
@@ -54,9 +56,9 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
       press: () => ({ forming: next(["nothing", "stars", "sinks"] as const, get().forming) }),
       on: () => get().forming !== "nothing",
       sliders: [
-        ["above density", 0.1, 1000, "dense"],
-        ["share", 0.01, 1, "efficiency"],
-        ["star mass", 1e-5, 1e-3, "starMass"],
+        ["above density", 0.1, 1000, "dense", "density"],
+        ["share", 0.01, 1, "efficiency", undefined, [0.001, 1]],
+        ["star mass", 1e-5, 1e-3, "starMass", "mass", [1e-6, 0.1]],
       ],
     },
     {
@@ -67,7 +69,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
       on: () => get().accretion,
       sliders: [
         ["appetite", 0.1, 10, "appetite"],
-        ["reach in cells", 1, 3, "reach"],
+        ["reach in cells", 1, 3, "reach", undefined, [1, 3]],
       ],
     },
     {
@@ -107,7 +109,9 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
     const press = document.createElement("button");
     press.className = "text-button";
     press.onclick = () => change(tab.press!());
-    const sliders = tab.sliders.map(([name, min, max, key]) => logSlider(name, min, max, () => get()[key], (value) => change({ [key]: value })));
+    const sliders = tab.sliders.map(([name, min, max, key, kind, hard]) =>
+      logSlider(name, min, max, () => get()[key], (value) => change({ [key]: value }), { hard, unit: kind && (() => unit(kind, Math.sqrt(min * max))) }),
+    );
     body.append(about, press, ...sliders.map((slider) => slider.row));
     panel.append(body);
 

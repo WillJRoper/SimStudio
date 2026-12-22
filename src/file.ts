@@ -1,6 +1,7 @@
 // Saving a simulation to a file and reading one back.
 
 import type { Physics } from "./sim/gas";
+import type { Scale } from "./units";
 
 /** A saved simulation: the grid it was on, its settings, and its gas and particles. */
 export interface Saved {
@@ -11,6 +12,8 @@ export interface Saved {
   open: boolean;
   time: number;
   physics: Physics;
+  /** What the box stood for, when it was the user's choice. */
+  scale?: Scale;
   state: Float32Array<ArrayBuffer>;
   particles: Float32Array<ArrayBuffer>;
 }

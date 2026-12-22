@@ -24,7 +24,9 @@ import { menu } from "./ui/menu";
 import { layersPanel } from "./ui/layers";
 import { BINS, readoutsPanel } from "./ui/readouts";
 import { physicsPanel } from "./ui/physics";
-import { logSlider, short } from "./ui/slider";
+import { scalePanel } from "./ui/scale";
+import { logSlider } from "./ui/slider";
+import { compact, SCALES, Units, type Kind, type Scale } from "./units";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
 
 /** Phone-sized windows get the phone layout (see style.css) and a lighter simulation. */
@@ -116,6 +118,37 @@ let sim: GasSim | undefined;
 let box: Box = { lx: 1, ly: 1 };
 
 const scene = () => SCENES[sceneIndex];
+
+// What the box stands for: the scene's own scale, else the one the user last chose.
+const scaleNamed = (name?: string) => SCALES.find((each) => each.name === name);
+let ownScale: Scale = (() => {
+  try {
+    const kept = JSON.parse(saved("scale") ?? "null");
+    if (kept && kept.width >= 0 && kept.mass >= 0) return kept as Scale;
+  } catch {
+    // An unreadable preference is as good as none.
+  }
+  return scaleNamed("galaxy")!;
+})();
+let scale = ownScale;
+let units = new Units(scale, 1);
+let showScale = false;
+/** A built-in scene comes with its scale; a blank canvas or an opened file leaves it to the user. */
+const scaleLocked = () => !!scene().scale && !opened;
+/** The unit a layer's range reads in. */
+const layerUnit = (component: Component) => units.of(layers[component].property as Kind, layers[component].range[1]);
+
+/** Take up a scale, and bring everything that shows a quantity in step with it. */
+function setScale(next: Scale) {
+  scale = next;
+  units = new Units(scale, box.lx);
+  showLayerState();
+  showPhysicsState();
+  showScaleState();
+  showTime();
+  showCount();
+  showReadouts();
+}
 const format = (value: number) => (Math.abs(value) >= 10 ? value.toFixed(0) : String(Number(value.toPrecision(2))));
 
 function resetRange(component: Component) {
@@ -134,10 +167,16 @@ function applyPreset(index: number) {
   showLayerState();
 }
 
-const showLayerRows = layersPanel($("layers"), layers, resetRange, () => {
-  presetIndex = -1;
-  showLayerState();
-});
+const showLayerRows = layersPanel(
+  $("layers"),
+  layers,
+  resetRange,
+  () => {
+    presetIndex = -1;
+    showLayerState();
+  },
+  layerUnit,
+);
 
 /** Bring every control and the colourbars in step with `layers`. */
 function showLayerState() {
@@ -149,14 +188,16 @@ function showLayerState() {
   const bars = COMPONENTS.filter((c) => layers[c].visible).map((component) => {
     const { property, map, log, range } = layers[component];
     const [lo, hi] = range;
-    const ticks = [4, 3, 2, 1, 0].map((k) => `<span>– ${format(log ? lo * (hi / lo) ** (k / 4) : lo + ((hi - lo) * k) / 4)}</span>`);
+    const { label, per } = layerUnit(component);
+    const tick = (value: number) => (label ? compact(value * per) : format(value));
+    const ticks = [4, 3, 2, 1, 0].map((k) => `<span>– ${tick(log ? lo * (hi / lo) ** (k / 4) : lo + ((hi - lo) * k) / 4)}</span>`);
     return `<div class="colourbar-item">
       <button class="text-button" data-component="${component}" aria-label="Change colour map for ${component}">map:${map}</button>
       <div class="colourbar-body">
         <div class="colourbar-bar" style="background:${cssGradient(map)}"></div>
         <div class="colourbar-ticks">${ticks.join("")}</div>
       </div>
-      <div class="colourbar-name">${glyph(component)}<span>${component}<br>${property}</span></div>
+      <div class="colourbar-name">${glyph(component)}<span>${component}<br>${property}${label ? `<br>${label}` : ""}</span></div>
     </div>`;
   });
   $("colourbar").innerHTML = bars.join("");
@@ -228,12 +269,16 @@ function loadScene() {
       renderer!.setSim(sim);
     }
     box = { ...grid.box, open: scene().open };
+    scale = scaleNamed(scene().scale) ?? ownScale;
+    units = new Units(scale, box.lx);
     begin(sample(scene(), grid.nx, grid.ny, grid.cells), { ...sceneSettings(), ...shared });
     shared = {};
   }
   // Show all a scene has to offer when it has more than gas.
   applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
   showPhysicsState();
+  showScaleState();
+  showReadouts();
   showTime();
 }
 
@@ -259,23 +304,23 @@ addEventListener("pointerdown", (e) => {
 });
 
 // The layers and physics panels share a corner, so opening one closes the other.
-$("toggle-layers").onclick = () => {
-  showLayers = !showLayers;
-  showPhysics &&= !showLayers;
-  readoutsOpen &&= !showLayers;
+/** Open one of the panels over the canvas, or close it if it is open. Only one shows at a time. */
+function togglePanel(which: "layers" | "physics" | "readouts" | "scale") {
+  const was = { layers: showLayers, physics: showPhysics, readouts: readoutsOpen, scale: showScale }[which];
+  showLayers = showPhysics = readoutsOpen = showScale = false;
+  if (which === "layers") showLayers = !was;
+  else if (which === "physics") showPhysics = !was;
+  else if (which === "readouts") readoutsOpen = !was;
+  else showScale = !was;
   showReadouts();
   showLayerState();
   showPhysicsState();
-};
+  showScaleState();
+}
+$("toggle-layers").onclick = () => togglePanel("layers");
+$("toggle-scale").onclick = () => togglePanel("scale");
 
-$("toggle-physics").onclick = () => {
-  showPhysics = !showPhysics;
-  showLayers &&= !showPhysics;
-  readoutsOpen &&= !showPhysics;
-  showReadouts();
-  showLayerState();
-  showPhysicsState();
-};
+$("toggle-physics").onclick = () => togglePanel("physics");
 
 function toggleColourbar() {
   showColourbar = !showColourbar;
@@ -325,7 +370,7 @@ async function saveFile() {
   busy = true;
   try {
     const [state, particles] = [await sim.readState(), (await sim.readParticles()).slice()];
-    const saved: Saved = { simstudio: 1, nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open, time: sim.time, physics, state, particles };
+    const saved: Saved = { simstudio: 1, nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open, time: sim.time, physics, scale: scaleLocked() ? undefined : scale, state, particles };
     download(new Blob([write(saved)], { type: "application/json" }), "simulation.simstudio");
     note("saved");
   } finally {
@@ -352,8 +397,7 @@ function openFile() {
       begin({ state: saved.state, particles: saved.particles, gamma: saved.physics.gamma, gravity: saved.physics.strength, open: saved.open }, saved.physics);
       sim.restore(saved.state, saved.particles, saved.time);
       applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
-      showPhysicsState();
-      showTime();
+      setScale(saved.scale ?? ownScale);
     } catch (error) {
       note(`could not open: ${(error as Error).message}`);
     }
@@ -414,6 +458,7 @@ const TOUR: Stop[] = [
   { at: "#tape", say: "The tape keeps moments as time runs. Click a mark to go back to it; undo steps back over your edits." },
   { at: "#scene, #menu", say: "scene has ready-made examples, from a shock tube to merging galaxies." },
   { at: "#toggle-physics, #menu", say: "physics switches processes on and off: gravity, cooling, star formation, black holes and feedback." },
+  { at: "#toggle-scale, #menu", say: "scale says what the box stands for, from a planetary system to a cluster of galaxies, so sizes, masses and times read in real units." },
   { at: "#toggle-layers, #menu", say: "layers and readouts change what is drawn and plot energy and mass over time." },
   { at: "#lessons, #menu", say: "lessons walk through three experiments, a step at a time." },
   { at: "#file", say: "file saves and opens your work, takes pictures and video, and brings this tour back." },
@@ -490,8 +535,8 @@ function applyPlayback() {
 
 function showTime() {
   // The time step is shown too: when it shrinks, the clock crawls, and this says why.
-  $("status-time").innerHTML = keyed("t", (sim?.time ?? 0).toFixed(3));
-  $("status-step").innerHTML = sim?.dt ? keyed("Δt", sim.dt.toExponential(1)) : "";
+  $("status-time").innerHTML = keyed("t", units.tell("time", sim?.time ?? 0, 3));
+  $("status-step").innerHTML = sim?.dt ? keyed("Δt", scale.width ? units.tell("time", sim.dt) : sim.dt.toExponential(1)) : "";
   // Far below a quiet scene's step, something is very fast or very hot.
   $("status-step").classList.toggle("warn", (sim?.dt ?? 1) < SMALL_STEP);
   showTape();
@@ -609,7 +654,7 @@ canvas.addEventListener("pointerdown", (e) => {
 canvas.addEventListener("pointermove", (e) => {
   const now = local(e);
   const [wx, wy] = screenToWorld(view, now[0], now[1], canvas.clientWidth, canvas.clientHeight, box);
-  $("status-xy").innerHTML = `${keyed("x", wx.toFixed(3))} ${keyed("y", wy.toFixed(3))}`;
+  $("status-xy").innerHTML = `${keyed("x", units.tell("length", wx, 3))} ${keyed("y", units.tell("length", wy, 3))}`;
 
   hover = now;
   if (stroke) stroke.at = now;
@@ -672,14 +717,15 @@ const cell = () => 1 / sim!.cellsPerUnit;
 const gasPainted = () => painted() === "gas";
 
 // Sliders run on a log scale between their ends.
-const SLIDERS = [
-  { key: "size", label: "size", min: 1, max: 64, tools: ["Spray", "Eraser", "Stamp", "Move", "Velocity", "Spin", "Heat", "Cool", "Explode"] },
-  { key: "density", label: "density", min: 0.01, max: 300, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
-  { key: "temperature", label: "temperature", min: 0.01, max: 10, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
-  { key: "mass", label: "mass", min: 0.001, max: 1, tools: ["Pencil", "Spray", "Bucket"] },
-  { key: "push", label: "push", min: 0.1, max: 10, tools: ["Velocity", "Spin", "Stamp"] },
-  { key: "power", label: "power", min: 0.1, max: 10, tools: ["Heat", "Cool", "Explode"] },
-] as const;
+// `kind` is the quantity a setting is, when it has units; `hard` is how far a typed value may go.
+const SLIDERS: { key: "size" | "density" | "temperature" | "mass" | "push" | "power"; label: string; min: number; max: number; hard: readonly [number, number]; kind?: Kind; tools: string[] }[] = [
+  { key: "size", label: "size", min: 1, max: 64, hard: [1, 128], kind: "length", tools: ["Spray", "Eraser", "Stamp", "Move", "Velocity", "Spin", "Heat", "Cool", "Explode"] },
+  { key: "density", label: "density", min: 0.01, max: 300, hard: [1e-4, 3000], kind: "density", tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
+  { key: "temperature", label: "temperature", min: 0.01, max: 10, hard: [1e-4, 1000], kind: "temperature", tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
+  { key: "mass", label: "mass", min: 0.001, max: 1, hard: [1e-5, 100], kind: "mass", tools: ["Pencil", "Spray", "Bucket"] },
+  { key: "push", label: "push", min: 0.1, max: 10, hard: [0.01, 100], tools: ["Velocity", "Spin", "Stamp"] },
+  { key: "power", label: "power", min: 0.1, max: 10, hard: [0.01, 100], tools: ["Heat", "Cool", "Explode"] },
+];
 
 /** What the eraser takes away. */
 const REMOVES = ["everything", "gas", "particles"] as const;
@@ -731,6 +777,17 @@ const optionRows: { show(): void }[] = [];
         options[slider.key] = value;
         if (slider.key === "density") densities[painted()] = value;
         showPainting();
+      },
+      {
+        hard: slider.hard,
+        unit: () => {
+          const kind = slider.kind;
+          if (!kind || !sim) return { label: "", per: 1 };
+          // A size is kept in cells, and reads as a length once there are real units.
+          const each = kind === "length" ? cell() : 1;
+          const { label, per } = units.of(kind, each * Math.sqrt(slider.min * slider.max));
+          return label ? { label, per: per * each } : { label: "", per: 1 };
+        },
       },
     );
     panel.append(row);
@@ -937,7 +994,7 @@ async function pick(at: Point) {
     // Like Paint, go straight back to painting with what was picked up.
     activeTool = icons.findIndex((icon) => icon.name === "Spray");
     showPainting();
-    note(`picked density ${short(densities.gas)}, temperature ${short(options.temperature)}`);
+    note(`picked density ${units.tell("density", densities.gas)}, temperature ${units.tell("temperature", options.temperature)}`);
   } finally {
     busy = false;
   }
@@ -990,14 +1047,10 @@ function showReadouts() {
   $("readouts").hidden = !readoutsOpen;
   $("toggle-readouts").setAttribute("aria-pressed", String(readoutsOpen));
   const last = moments.at(-1);
-  if (readoutsOpen && last) drawReadouts(moments.map((m) => ({ time: m.time, ...m.sums })), phase(last.state, physics.gamma, BINS));
+  if (readoutsOpen && last) drawReadouts(moments.map((m) => ({ time: m.time, ...m.sums })), phase(last.state, physics.gamma, BINS), (mass) => units.tell("mass", mass));
 }
 $("toggle-readouts").onclick = () => {
-  readoutsOpen = !readoutsOpen;
-  if (readoutsOpen) showLayers = showPhysics = false;
-  showLayerState();
-  showPhysicsState();
-  showReadouts();
+  togglePanel("readouts");
   // Nothing kept yet, or nothing recent: take a moment now so there is something to show.
   if (readoutsOpen && !playing) void remember();
 };
@@ -1181,6 +1234,8 @@ function finishStroke() {
   stroke = null;
 }
 
+/** Most particles the spray lays down in a second; a denser spray gets heavier ones. */
+const SPRAY_MOST = 6000;
 /** How many times a second the spray lays down its chosen density. */
 const SPRAY_RATE = 4;
 
@@ -1211,7 +1266,7 @@ function paintStroke(seconds: number) {
     else sim!.paint({ ...brush, mode: "set", radius: 1.5 * cell() });
     reveal("gas");
   } else if (tool() === "Spray") {
-    void put(scatter(from, to, radius, options.density * Math.PI * radius ** 2 * seconds * SPRAY_RATE, painted()));
+    void put(scatter(from, to, radius, options.density * Math.PI * radius ** 2 * seconds * SPRAY_RATE, painted(), SPRAY_MOST * seconds));
   } else {
     // The pencil places single particles, a cell and a half apart along the stroke.
     const gap = 1.5 * cell();
@@ -1224,6 +1279,17 @@ function paintStroke(seconds: number) {
     stroke!.placed = last;
     void put(dots.flatMap((dot) => scatter(dot, dot, 0, PARTICLE_MASS, painted())));
   }
+}
+
+/** The ruler in the corner of the canvas: a round length, about a tenth of the view across. */
+function showRuler() {
+  const { label, per } = units.of("length", 120 * view.scale);
+  const most = 120 * view.scale * per;
+  const power = 10 ** Math.floor(Math.log10(most));
+  const round = [5, 2, 1].find((lead) => lead * power <= most)! * power;
+  const ruler = $("ruler");
+  ruler.style.width = `${round / per / view.scale}px`;
+  ruler.textContent = label ? `${compact(round)} ${label}` : compact(round);
 }
 
 /** The ring that shows where and how wide the tool will paint. */
@@ -1289,7 +1355,37 @@ const showPhysicsTabs = physicsPanel(
     showPhysicsState();
     showLesson();
   },
+  (kind, value) => units.of(kind, value),
 );
+
+// --- Scale -------------------------------------------------------------------
+
+const showScalePanel = scalePanel(
+  $("scale"),
+  () => ({
+    scale,
+    locked: scaleLocked(),
+    facts: scale.width
+      ? [
+          `box        ${units.tell("length", box.lx)} × ${units.tell("length", box.ly)}`,
+          `one cell   ${units.tell("length", sim ? 1 / sim.cellsPerUnit : 0)}`,
+          `a particle ${units.tell("mass", PARTICLE_MASS)}`,
+          `speeds in  ${units.of("speed").label}, temperatures in K`,
+        ]
+      : ["Lengths, masses and times read in the solver's own units."],
+  }),
+  (next) => {
+    ownScale = next;
+    save("scale", JSON.stringify(next));
+    setScale(next);
+  },
+);
+
+function showScaleState() {
+  $("scale").hidden = !showScale;
+  $("toggle-scale").setAttribute("aria-pressed", String(showScale));
+  showScalePanel();
+}
 
 /** Bring the physics panel in step with the settings. */
 function showPhysicsState() {
@@ -1365,6 +1461,7 @@ async function start() {
       canvas.toBlob((blob) => blob && download(blob, "simulation.png"));
     }
     $("status-zoom").innerHTML = keyed("zoom", `×${(fitScale() / view.scale).toFixed(1)}`);
+    showRuler();
     frames++;
     if (now - since >= 500) {
       $("status-fps").innerHTML = keyed("fps", Math.round((frames * 1000) / (now - since)));
@@ -1374,6 +1471,22 @@ async function start() {
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+}
+
+// In development only: a way in for tests run from the browser's console.
+if (import.meta.env.DEV) {
+  Object.assign(window, {
+    simstudio: {
+      /** Totals of what is on the canvas now, and how many particles of each kind. */
+      async sums() {
+        while (busy) await new Promise((done) => setTimeout(done, 20));
+        const moment = await capture(false);
+        const kinds = [0, 0, 0];
+        for (let k = 0; k < moment.particles.length; k += PARTICLE_FLOATS) if (moment.particles[k + 4] > 0) kinds[moment.particles[k + 5]]++;
+        return { time: moment.time, ...moment.sums, kinds, dt: sim!.dt, options: { ...options }, tool: tool(), material };
+      },
+    },
+  });
 }
 
 start().catch((error) => {

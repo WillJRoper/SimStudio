@@ -25,12 +25,12 @@ function plot(panel: HTMLElement, caption: string, height = H): [CanvasRendering
  * history of totals, each with its time, and the latest spread of gas over
  * density and temperature (`BINS` boxes each way).
  */
-export function readoutsPanel(panel: HTMLElement): (history: (Sums & { time: number })[], spread: Float32Array) => void {
+export function readoutsPanel(panel: HTMLElement): (history: (Sums & { time: number })[], spread: Float32Array, tellMass: (value: number) => string) => void {
   const [energy, energyKey] = plot(panel, "");
   const [mass, massKey] = plot(panel, "");
   const [diagram] = plot(panel, "gas: temperature ↑ against density →, both from 1e-4 to 1e3", 150);
 
-  const lines = (ctx: CanvasRenderingContext2D, key: HTMLElement, history: (Sums & { time: number })[], series: [string, string, (s: Sums) => number][]) => {
+  const lines = (ctx: CanvasRenderingContext2D, key: HTMLElement, history: (Sums & { time: number })[], series: [string, string, (s: Sums) => number][], tell: (value: number) => string) => {
     const style = getComputedStyle(panel);
     ctx.clearRect(0, 0, W, H);
     const top = Math.max(1e-30, ...history.flatMap((s) => series.map(([, , get]) => get(s))));
@@ -47,21 +47,21 @@ export function readoutsPanel(panel: HTMLElement): (history: (Sums & { time: num
     }
     const last = history.at(-1);
     key.innerHTML = series
-      .map(([name, colour, get]) => `<span style="color:var(${colour})">■</span> ${name} ${last ? Number(get(last).toPrecision(2)) : ""}`)
+      .map(([name, colour, get]) => `<span style="color:var(${colour})">■</span> ${name} ${last ? tell(get(last)) : ""}`)
       .join("  ");
   };
 
-  return (history, spread) => {
+  return (history, spread, tellMass) => {
     lines(energy, energyKey, history, [
       ["motion", "--mint", (s) => s.motion],
       ["heat", "--coral", (s) => s.heat],
-    ]);
+    ], (value) => String(Number(value.toPrecision(2))));
     lines(mass, massKey, history, [
       ["gas", "--mint", (s) => s.gas],
       ["stars", "--gold", (s) => s.stars],
       ["dark matter", "--mute", (s) => s.dark],
       ["black holes", "--coral", (s) => s.holes],
-    ]);
+    ], tellMass);
 
     // The phase diagram: brighter where more gas sits, on a log scale.
     const style = getComputedStyle(panel);

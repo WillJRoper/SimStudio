@@ -16,6 +16,8 @@ export interface Scene {
   ranges: Record<FieldName, [number, number]>;
   /** Show density on a logarithmic scale. */
   logDensity?: boolean;
+  /** The scale it is set at, by name; without one the scale is the user's to choose. */
+  scale?: string;
   /** Open edges rather than a periodic box. */
   open?: boolean;
   /** Gravitational constant; gravity is off without it. */
@@ -91,6 +93,7 @@ export const SCENES: Scene[] = [
     // Kelvin-Helmholtz instability: a dense band sliding through thinner gas,
     // with smoothed edges, a ripple to seed the roll-up and noise to break it into turbulence.
     name: "shear layer",
+    scale: "no units",
     gamma: 5 / 3,
     ranges: { density: [0.9, 2.1], temperature: [1.1, 2.7], speed: [0, 0.75] },
     at(x, y, box) {
@@ -107,6 +110,7 @@ export const SCENES: Scene[] = [
   {
     // Sod shock tube, mirrored so it fits a periodic box: high pressure in the middle half.
     name: "shock tube",
+    scale: "no units",
     gamma: 1.4,
     ranges: { density: [0.1, 1.05], temperature: [0.65, 1.2], speed: [0, 1] },
     at(x, _y, box) {
@@ -117,6 +121,7 @@ export const SCENES: Scene[] = [
     // A cold, lumpy gas cloud falling in under its own gravity until the heat
     // of being squeezed pushes back, then bouncing.
     name: "collapsing cloud",
+    scale: "star-forming cloud",
     gamma: 5 / 3,
     gravity: 1,
     open: true,
@@ -135,6 +140,7 @@ export const SCENES: Scene[] = [
     // A wide, cool, stirred cloud. It breaks into clumps that cool and turn
     // into stars, and the young stars heat the gas around them and blow it apart.
     name: "stellar nursery",
+    scale: "star-forming cloud",
     gamma: 5 / 3,
     gravity: 1,
     open: true,
@@ -158,6 +164,7 @@ export const SCENES: Scene[] = [
   {
     // A disc of stars starting at rest: it falls in, overshoots and settles.
     name: "star collapse",
+    scale: "star-forming cloud",
     gamma: 5 / 3,
     gravity: 1,
     open: true,
@@ -191,6 +198,7 @@ export const SCENES: Scene[] = [
     // other by hand: two spinning discs of stars pass close, and each pulls
     // the other out into arms.
     name: "holmberg flyby",
+    scale: "galaxy",
     gamma: 5 / 3,
     gravity: 1,
     open: true,
@@ -219,6 +227,7 @@ export const SCENES: Scene[] = [
     // Two clumps of dark matter, each with stars at its heart and gas throughout,
     // falling together. Stars and dark matter pass through; the gas collides.
     name: "halo merger",
+    scale: "galaxy",
     gamma: 5 / 3,
     gravity: 1,
     open: true,

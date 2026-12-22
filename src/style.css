@@ -1302,3 +1302,88 @@ kbd {
     transition: none;
   }
 }
+
+/* The scale panel: a list of scales, a custom one, and what it comes to. */
+.scale-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.scale-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.scale-row input,
+.scale-row select {
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+}
+
+.scale-row input {
+  width: 9ch;
+  margin-left: auto;
+}
+
+.scale-row :disabled,
+.scale-list :disabled {
+  opacity: 0.45;
+}
+
+.scale-facts {
+  margin: 10px 0 0;
+  color: var(--mute);
+  font-size: 12px;
+  white-space: pre;
+}
+
+/* A ruler in the corner of the canvas. */
+.ruler {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  padding-bottom: 3px;
+  border: solid #fff;
+  border-width: 0 1px 1px;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+  mix-blend-mode: normal;
+  pointer-events: none;
+}
+
+/* A typed value past the slider's ends: the meter's last block says so. */
+.meter.past {
+  outline: 1px dashed var(--coral);
+  outline-offset: 2px;
+}
+
+/* A setting's unit, after its name. */
+.option label span {
+  flex: 1;
+  min-width: 0;
+}
+
+.scale p {
+  margin: 0;
+  color: var(--mute);
+  line-height: 1.4;
+}
+
+.scale .scale-list,
+.scale .scale-row {
+  margin-bottom: 0;
+}

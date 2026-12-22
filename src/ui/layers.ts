@@ -2,6 +2,7 @@
 
 import { MAP_NAMES, type MapName } from "../colourmaps";
 import { glyph } from "./glyphs";
+import type { Shown } from "./slider";
 import { COMPONENTS, PROPERTIES, type Component, type Layers } from "../layers";
 
 /**
@@ -9,7 +10,7 @@ import { COMPONENTS, PROPERTIES, type Component, type Layers } from "../layers";
  * its default and `changed` is called after every edit. Returns a function
  * that brings the rows up to date with `layers`.
  */
-export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (component: Component) => void, changed: () => void): () => void {
+export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (component: Component) => void, changed: () => void, unit: (component: Component) => Shown): () => void {
   const rows: (() => void)[] = [];
   for (const title of ["layer", "shows", "colour map", "scale", "from", "to", ""]) {
     const head = document.createElement("span");
@@ -58,7 +59,7 @@ export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (com
       input.step = "any";
       input.setAttribute("aria-label", `${component}: ${side ? "top" : "bottom"} of range`);
       input.onchange = () => {
-        const value = Number(input.value);
+        const value = Number(input.value) / unit(component).per;
         if (Number.isFinite(value) && (!layer.log || value > 0)) layer.range[side] = value;
         changed();
       };
@@ -80,7 +81,11 @@ export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (com
       property.value = layer.property;
       map.value = layer.map;
       scale.textContent = layer.log ? "log" : "linear";
-      bounds.forEach((input, side) => (input.value = String(Number(layer.range[side].toPrecision(4)))));
+      const { label, per } = unit(component);
+      bounds.forEach((input, side) => {
+        input.value = String(Number((layer.range[side] * per).toPrecision(4)));
+        input.title = `${side ? "Top" : "Bottom"} of the range${label ? `, in ${label}` : ""}`;
+      });
       cells.slice(1).forEach((cell) => cell.classList.toggle("off", !layer.visible));
     });
   }

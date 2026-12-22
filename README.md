@@ -24,8 +24,10 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Run | `play`, `step` (a short burst) and speed buttons, bottom left. The status bar shows the time and the solver's time step: fast or hot gas shrinks the step and the clock slows |
 | Paint | drag on the canvas with the main button or one finger; `blank canvas` is the scene to start from |
 | Tool, material, options | tool column: material list (gas, stars, dark matter, black hole), then the tool grid, then the chosen tool's hint and settings |
+| Typed values | The number beside any slider can be typed over, and may go past the slider's ends |
 | Physics | `physics` opens the panel: switch each process and set its strength |
 | Scene | `scene:` menu, top right |
+| Scale | `scale` says what the box stands for: a planetary system, a star-forming cloud, a galaxy, a galaxy cluster, or a typed width and mass. Lengths, masses, times and temperatures then read in real units; the solver is unchanged. Built-in scenes come with their own scale; a blank canvas takes yours |
 | File | `file` menu: `new` (blank canvas), `open…` and `save` (a `.simstudio` file holding everything), `save picture` (PNG), `record video`, `copy link` (the scene and physics settings, not the paint) |
 | What is shown | `view:` menu picks a preset, the colourbar and the theme; `layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range |
 | Readouts | `readouts` opens plots of energy and mass over time and of gas temperature against density, drawn from the tape |
