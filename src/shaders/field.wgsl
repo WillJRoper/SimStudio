@@ -16,12 +16,13 @@ struct Uniforms {
   open: f32,     // 1 for open edges, 0 for a periodic box
   layers: array<Layer, 3>, // gas, dark matter, stars
   faint: f32,    // particle density that counts as barely there
+  time: f32,     // simulation time, for the age of stars
 };
 
 // Particle maps are this many times finer than the gas grid; see the map shader.
 const FINER = 2;
 // Values per map cell; see the map shader.
-const SLOTS = 5;
+const SLOTS = 6;
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var state: texture_2d<f32>;
@@ -67,15 +68,15 @@ fn gasValue(world: vec2f, property: f32) -> f32 {
   );
 }
 
-// Density and density-times-speed of one kind of particle in a map cell.
-fn mapAt(cell: vec2i, slot: i32) -> vec2f {
+// Density, density-times-speed and density-times-birth-time of one kind of particle in a map cell.
+fn mapAt(cell: vec2i, slot: i32) -> vec3f {
   let dims = FINER * vec2i(textureDimensions(state));
   let w = inGrid(cell, dims);
   let k = SLOTS * (w.y * dims.x + w.x) + slot;
-  return vec2f(maps[k], maps[k + 1]);
+  return vec3f(maps[k], maps[k + 1], maps[SLOTS * (w.y * dims.x + w.x) + 5]);
 }
 
-// Particles: 0 surface density, 1 mean speed, blended like the gas.
+// Particles: 0 surface density, 1 mean speed, 2 mean age (stars only), blended like the gas.
 // Returns the value, then the density.
 fn particleValue(world: vec2f, slot: i32, property: f32) -> vec2f {
   let g = world * u.n * f32(FINER) - 0.5;
@@ -87,6 +88,7 @@ fn particleValue(world: vec2f, slot: i32, property: f32) -> vec2f {
     f.y,
   );
   if (property == 1.0) { return vec2f(select(0.0, found.y / found.x, found.x > 0.0), found.x); }
+  if (property == 2.0) { return vec2f(select(0.0, u.time - found.z / found.x, found.x > 0.0), found.x); }
   return found.xx;
 }
 

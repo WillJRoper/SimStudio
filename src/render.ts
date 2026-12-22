@@ -82,7 +82,7 @@ export class FieldRenderer {
     this.sim = sim;
     // Five values per cell (SLOTS in the shaders), on a grid FINER times finer each way than the gas; see the map shader.
     this.mapCells = FINER * FINER * sim.nx * sim.ny;
-    this.maps = device.createBuffer({ size: this.mapCells * 20, usage: GPUBufferUsage.STORAGE });
+    this.maps = device.createBuffer({ size: this.mapCells * 24, usage: GPUBufferUsage.STORAGE });
     this.mapGroup = device.createBindGroup({
       layout: this.mapLayout,
       entries: [sim.params, sim.gravity.particles, this.maps].map((buffer, binding) => ({ binding, resource: { buffer } })),
@@ -120,7 +120,7 @@ export class FieldRenderer {
       const [lo, hi] = layer.log ? layer.range.map(Math.log10) : layer.range;
       uniforms.push(layer.visible ? PROPERTIES[component].indexOf(layer.property) : -1, lo, hi, layer.log ? 1 : 0);
     }
-    uniforms.push(faint, 0, 0, 0);
+    uniforms.push(faint, sim.time, 0, 0);
     device.queue.writeBuffer(this.uniforms, 0, new Float32Array(uniforms));
     device.queue.writeTexture(
       { texture: this.lutTexture },

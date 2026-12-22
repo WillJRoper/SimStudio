@@ -38,7 +38,7 @@ struct Particle {
   mass: f32,  // zero marks an unused slot
   kind: f32,  // 0 star, 1 dark matter, 2 sink
   fresh: f32, // mass whose feedback energy is still to be given out
-  pad: f32,
+  born: f32,  // the time a star formed; 0 for anything painted
 };
 
 // Counters shared between passes.

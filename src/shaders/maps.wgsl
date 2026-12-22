@@ -1,10 +1,11 @@
 // Bin the particles onto a grid so they can be drawn as maps.
 // Each cell holds, for stars then dark matter: surface density, and density
-// times speed; then how deep it lies inside the nearest black hole's reach.
+// times speed; then how deep it lies inside the nearest black hole's reach;
+// then the stars' density times the time they formed, for their age.
 
 const FINER = 2;
 // Values per map cell. Must match the field shader and the renderer.
-const SLOTS = 5u;
+const SLOTS = 6u;
 
 @group(0) @binding(0) var<storage, read> params: Params;
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
@@ -80,6 +81,7 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
       let k = SLOTS * u32(w.y * n.x + w.x) + first;
       add(k, density * wx[i] * wy[j]);
       add(k + 1u, density * wx[i] * wy[j] * speed);
+      if (first == 0u) { add(SLOTS * u32(w.y * n.x + w.x) + 5u, density * wx[i] * wy[j] * p.born); }
     }
   }
 }

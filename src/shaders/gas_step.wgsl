@@ -256,7 +256,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         atomicSub(&tally.born, 1u); // no room
       } else {
         let at = (vec2f(c) + vec2f(chance(k, 1u), chance(k, 2u))) / params.n;
-        particles[POOL - 1u - s] = Particle(at, mom / rho, made, 0.0, made, 0.0);
+        particles[POOL - 1u - s] = Particle(at, mom / rho, made, 0.0, made, params.time);
         let kept = 1.0 - made / (rho * area);
         rho *= kept;
         mom *= kept;

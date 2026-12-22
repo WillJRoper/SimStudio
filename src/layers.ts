@@ -12,7 +12,7 @@ export type Component = (typeof COMPONENTS)[number];
 export const PROPERTIES: Record<Component, string[]> = {
   gas: ["density", "temperature", "speed"],
   "dark matter": ["density", "speed"],
-  stars: ["density", "speed"],
+  stars: ["density", "speed", "age"],
 };
 
 export interface Layer {
@@ -36,12 +36,14 @@ export const PRESETS: { name: string; show: Partial<Record<Component, string>> }
 /**
  * Starting scale and range for a property. Gas ranges come from the scene.
  * Particle ranges come from the particles: densities start at `faint`, the
- * density of a thin scatter of them, and speeds run up to `fast`.
+ * density of a thin scatter of them, and speeds run up to `fast`. Ages run
+ * from newly formed to half a unit of time.
  */
 export function defaultRange(scene: Scene, component: Component, property: string, faint: number, fast: number): Pick<Layer, "log" | "range"> {
   if (component === "gas") {
     return { log: property === "density" && scene.logDensity === true, range: [...scene.ranges[property as FieldName]] };
   }
+  if (property === "age") return { log: false, range: [0, 0.5] };
   return property === "density" ? { log: true, range: [faint, 1000 * faint] } : { log: false, range: [0, fast] };
 }
 

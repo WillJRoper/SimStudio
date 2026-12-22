@@ -139,7 +139,7 @@ let showScale = false;
 /** A built-in scene comes with its scale; a blank canvas or an opened file leaves it to the user. */
 const scaleLocked = () => !!scene().scale && !opened;
 /** The unit a layer's range reads in. */
-const layerUnit = (component: Component) => units.of(layers[component].property as Kind, layers[component].range[1]);
+const layerUnit = (component: Component) => units.of((layers[component].property === "age" ? "time" : layers[component].property) as Kind, layers[component].range[1]);
 
 /** Take up a scale, and bring everything that shows a quantity in step with it. */
 function setScale(next: Scale) {
