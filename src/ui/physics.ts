@@ -71,7 +71,7 @@ const PROCESSES: Process[] = [
   },
   {
     name: "black holes feeding",
-    about: "Black holes swallow the gas within their reach, faster the heavier they are and the colder the gas. Paint one with the black hole swatch.",
+    about: "Black holes swallow the gas within their reach, faster the heavier they are and the colder the gas. Two that meet merge into one. Paint one with the black hole swatch.",
     key: "accretion",
     sliders: [
       { label: "appetite", min: 0.1, max: 10, key: "appetite" },

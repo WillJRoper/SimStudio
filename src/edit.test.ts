@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { disc, kick, move, within, type Point } from "./edit";
+import { disc, kick, merge, move, within, type Point } from "./edit";
 
 const grid = { nx: 8, ny: 8, cellsPerUnit: 8, open: false };
 const gas = () => Float32Array.from({ length: 8 * 8 * 4 }, (_, k) => (k % 4 === 0 ? 1 : k % 4 === 3 ? 2 : 0));
@@ -43,4 +43,12 @@ test("move by less than the region's width loses no gas", () => {
   const total = mass(state);
   move(state, new Float32Array(0), grid, square, [0.125, 0.125]);
   expect(mass(state)).toBeCloseTo(total, 4);
+});
+
+test("black holes that meet become one with their mass and momentum", () => {
+  const holes = new Float32Array([0, 0, 2, 0, 1, 2, 0, 0, 0.1, 0, -1, 0, 3, 2, 0, 0, 5, 5, 0, 0, 1, 2, 0, 0, 0.05, 0, 0, 0, 9, 0, 0, 0]);
+  const left = merge(holes, 0.2)!;
+  expect(left.length).toBe(24);
+  expect([...left.subarray(0, 6)]).toEqual([0.1 * 0.75, 0, -0.25, 0, 4, 2].map(Math.fround));
+  expect(merge(left, 0.2)).toBeNull();
 });

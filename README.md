@@ -71,5 +71,5 @@ Move, velocity and spin act on a disc under the pointer when nothing is selected
 | gas motion | gas motion; off, the gas stays as it is and only its pull is felt. `stiffness` is the adiabatic index |
 | cooling | gas radiates heat, faster where dense, down to the `coldest` temperature |
 | star formation | gas `above density` that is flowing together and too cold to hold itself up across four cells turns into stars of `star mass`, a `share` each free-fall time. Needs gravity, and in practice cooling |
-| black holes feeding | painted black holes swallow gas within `reach`, faster the heavier they are and the colder the gas; `appetite` scales the rate |
+| black holes feeding | painted black holes swallow gas within `reach`, faster the heavier they are and the colder the gas; `appetite` scales the rate. Two black holes whose reaches touch merge into one, whether or not they are feeding |
 | feedback | new stars, and black holes as they feed, give energy per unit mass back to the gas, set as the speed it would give that mass; each has a heat and a kick switch, and both on splits it. It comes out over the time `given out over` |

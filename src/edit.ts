@@ -154,3 +154,29 @@ export function move(state: Float32Array, particles: Float32Array, grid: Grid, r
   }
   return used;
 }
+
+/**
+ * Black holes closer than `distance` become one, with their mass and momentum
+ * between them, where their masses balance. Returns the particles left, or
+ * null when no two were that close.
+ */
+export function merge(particles: Float32Array<ArrayBuffer>, distance: number): Float32Array<ArrayBuffer> | null {
+  const holes: number[] = [];
+  for (let p = 0; p < particles.length; p += FLOATS) if (particles[p + 5] === 2 && particles[p + 4] > 0) holes.push(p);
+  const gone = new Set<number>();
+  for (const a of holes) {
+    if (gone.has(a)) continue;
+    for (const b of holes) {
+      if (b <= a || gone.has(b) || Math.hypot(particles[a] - particles[b], particles[a + 1] - particles[b + 1]) > distance) continue;
+      const [ma, mb] = [particles[a + 4], particles[b + 4]];
+      for (let k = 0; k < 4; k++) particles[a + k] = (ma * particles[a + k] + mb * particles[b + k]) / (ma + mb);
+      particles[a + 4] = ma + mb;
+      gone.add(b);
+    }
+  }
+  if (gone.size === 0) return null;
+  const left = new Float32Array(particles.length - gone.size * FLOATS);
+  let to = 0;
+  for (let p = 0; p < particles.length; p += FLOATS) if (!gone.has(p)) left.set(particles.subarray(p, p + FLOATS), to++ * FLOATS);
+  return left;
+}

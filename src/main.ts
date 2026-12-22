@@ -12,7 +12,7 @@ import { GasSim, PLAIN, type Physics, type Start } from "./sim/gas";
 import { read, refit, write, type Saved } from "./file";
 import { MAX_PARTICLES, PARTICLE_FLOATS } from "./sim/gravity";
 import { sample, SCENES } from "./sim/scenes";
-import { area, balance, disc, kick, middle, move } from "./edit";
+import { area, balance, disc, kick, merge, middle, move } from "./edit";
 import { spare, type Moment } from "./history";
 import { LESSONS, reached, type Lesson } from "./lessons";
 import { extremes, held, phase, sums } from "./readouts";
@@ -1122,6 +1122,13 @@ async function remember(edit = false) {
     const from = era;
     const moment = await capture(edit);
     if (from !== era) return;
+    // Black holes whose reaches touch become one.
+    // ponytail: looked for only when a moment is kept, a few times a second, so two flying past fast can miss each other.
+    const merged = physics.gravity ? merge(moment.particles.slice(), 2 * physics.reach * cell()) : null;
+    if (merged) {
+      sim.setParticles(merged);
+      note("two black holes merged");
+    }
     // Carrying on from an earlier moment starts a new timeline: what came after it is forgotten.
     moments = moments.filter((each) => each.time <= moment.time);
     moments.push(moment);
