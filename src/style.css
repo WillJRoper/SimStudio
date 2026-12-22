@@ -89,13 +89,28 @@ input:focus-visible {
 
 .logo {
   display: flex;
-  width: 34px;
-  height: 34px;
+  height: 32px;
+  aspect-ratio: 47 / 24.2;
 }
 
 .wordmark {
   font-size: 22px;
   font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* The menu reads from the title: what is on the canvas, how it behaves, how it is seen. Help keeps to the far end. */
+.links {
+  flex: 1;
+  margin-left: 18px;
+}
+
+.divider {
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: var(--line);
 }
 
 main {
@@ -506,6 +521,12 @@ main {
   .menu {
     display: block;
     height: 44px;
+    margin-left: auto;
+  }
+
+  .links .divider,
+  .links .spacer {
+    display: none;
   }
 
   /* The links drop down from the top bar, over the canvas. */
