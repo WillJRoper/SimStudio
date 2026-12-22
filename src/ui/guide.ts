@@ -29,6 +29,8 @@ export function tooltips() {
   document.body.append(tip);
   const hide = () => (tip.hidden = true);
 
+  // A press is the end of wondering what the thing does.
+  addEventListener("pointerdown", hide, true);
   addEventListener("pointerover", (e) => {
     const el = e.pointerType === "mouse" ? (e.target as Element).closest<HTMLElement>("[title], [data-tip]") : null;
     if (!el) return hide();
@@ -38,7 +40,7 @@ export function tooltips() {
       if (!el.getAttribute("aria-label")) el.setAttribute("aria-label", el.title);
       el.title = "";
     }
-    const [, name, key, does] = /^([^:(]+?)(?: \((.+?)\))?: (.+)$/s.exec(el.dataset.tip!) ?? [];
+    const [, name, key, does] = /^([^:(]+?) \((.+?)\): (.+)$/s.exec(el.dataset.tip!) ?? [];
     tip.replaceChildren();
     if (name) {
       const head = document.createElement("b");

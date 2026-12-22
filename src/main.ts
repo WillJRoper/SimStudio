@@ -20,7 +20,7 @@ import { fillGas, fillParticles, flood, MATERIALS, PARTICLE_MASS, scatter, stamp
 import { $, keyed, save, saved } from "./ui/dom";
 import { tooltips, tour, type Stop } from "./ui/guide";
 import { glyph } from "./ui/glyphs";
-import { menu } from "./ui/menu";
+import { menu, menuOpen } from "./ui/menu";
 import { layersPanel } from "./ui/layers";
 import { BINS, readoutsPanel } from "./ui/readouts";
 import { physicsPanel } from "./ui/physics";
@@ -30,7 +30,8 @@ import { compact, SCALES, Units, type Kind, type Scale } from "./units";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
 
 /** Phone-sized windows get the phone layout (see style.css) and a lighter simulation. */
-const PHONE = Math.min(innerWidth, innerHeight) <= 640;
+// A small desktop window is not a phone: it has the power for the full grid.
+const PHONE = Math.min(innerWidth, innerHeight) <= 640 && matchMedia("(pointer: coarse)").matches;
 
 // Most particles painting may reach before asking whether to go further.
 // Measured on an Apple laptop GPU at 512 cells: 120 fps to 100,000, about 100
@@ -297,6 +298,8 @@ function loadScene() {
   showScaleState();
   showReadouts();
   showTime();
+  // The readouts are drawn from the tape, and a new scene's is empty.
+  if (readoutsOpen) void remember();
 }
 
 
@@ -480,7 +483,9 @@ const TOUR: Stop[] = [
 ];
 const KEY_HELP = `space  play or pause        .  step
 space + drag  pan           wheel or pinch  zoom
-ctrl or cmd + z  undo       escape  drop the selection
+ctrl or cmd + z  undo       ctrl or cmd + shift + z  redo
+escape  drop the selection or call off a drag
+middle button + drag  pan
 
 p pencil   s spray   b bucket   e eraser   i eyedropper   t stamp
 l lasso    x box     m move     v velocity r spin
@@ -632,6 +637,8 @@ let spaceHeld = false;
 // Tapping space without dragging plays or pauses. Letters pick tools, "." steps.
 let spacePanned = false;
 addEventListener("keydown", (e) => {
+  // A question on screen is answered before anything else is done.
+  if (document.querySelector("dialog[open]")) return;
   // Sliders and menus hold the focus after a click but take no typing.
   const typing = e.target instanceof HTMLInputElement && e.target.type !== "range";
   if (!typing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
@@ -677,14 +684,26 @@ addEventListener("blur", () => {
 const pointers = new Map<number, [number, number]>();
 let dragging = false;
 
+/** A first finger waits this long before it paints, in case a second is on its way to pinch or pan. */
+const TOUCH_WAIT = 120;
+let waiting = 0;
 canvas.addEventListener("pointerdown", (e) => {
+  // A press that puts a menu away does nothing else.
+  if (menuOpen() || $("links").classList.contains("open")) return;
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, local(e));
-  dragging = e.pointerType === "touch" ? pointers.size === 2 : e.button === 1 || (e.button === 0 && spaceHeld);
+  dragging = e.pointerType === "touch" ? pointers.size >= 2 : e.button === 1 || (e.button === 0 && spaceHeld);
   if (spaceHeld) spacePanned = true;
   // One finger, or the main button, paints. A second finger turns the stroke into a pan.
   hover = local(e);
-  if (e.pointerType === "touch" ? pointers.size === 1 : e.button === 0 && !spaceHeld) beginStroke(hover);
+  clearTimeout(waiting);
+  waiting = 0;
+  if (e.pointerType === "touch" && pointers.size === 1) {
+    waiting = setTimeout(() => {
+      waiting = 0;
+      if (hover) beginStroke(hover);
+    }, TOUCH_WAIT);
+  } else if (e.pointerType !== "touch" && e.button === 0 && !spaceHeld) beginStroke(hover);
   else stroke = null;
 });
 
@@ -715,6 +734,12 @@ canvas.addEventListener("pointermove", (e) => {
 });
 
 const release = (e: PointerEvent) => {
+  // A tap lifted before its wait was up still counts as a press.
+  if (waiting && hover) {
+    clearTimeout(waiting);
+    waiting = 0;
+    beginStroke(hover);
+  }
   if (stroke) endStroke();
   if (e.pointerType !== "mouse") hover = null;
   pointers.delete(e.pointerId);
@@ -741,7 +766,7 @@ const painted = (): Material => (tool() === "Stamp" ? STAMP_MATERIAL[options.sta
 const placingHole = () => material === "black hole" && ["Pencil", "Spray", "Bucket"].includes(tool());
 
 /** A press on the canvas in progress, for the tools that work by dragging. */
-let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null; path: Point[]; kept: Promise<void>; since: number; over?: boolean } | null = null;
+let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null; path: Point[]; kept: Promise<void>; since: number; painted?: boolean; over?: boolean } | null = null;
 /** The selected region's outline, in world coordinates that do not wrap; null when nothing is selected. */
 let selection: Point[] | null = null;
 /** Where the pointer is over the canvas, in CSS pixels. */
@@ -1084,10 +1109,9 @@ async function remember(edit = false) {
 // The readouts are drawn from the tape: its totals over time, and its latest moment.
 let readoutsOpen = false;
 const drawReadouts = readoutsPanel($("readouts"));
-function showReadouts() {
+function showReadouts(last = moments.at(-1)) {
   $("readouts").hidden = !readoutsOpen;
   $("toggle-readouts").setAttribute("aria-pressed", String(readoutsOpen));
-  const last = moments.at(-1);
   if (readoutsOpen && last) drawReadouts(moments.map((m) => ({ time: m.time, ...m.sums })), phase(last.state, physics.gamma, BINS), (mass) => units.tell("mass", mass));
 }
 $("toggle-readouts").onclick = () => {
@@ -1108,6 +1132,7 @@ function rewind(moment: Moment) {
   showTime();
   showCount();
   showTape();
+  showReadouts(moment);
 }
 
 /** Undo: go back to the moment before the latest edit, keeping where we were so it can be redone. */
@@ -1150,7 +1175,7 @@ function showTape() {
     if (!mark) {
       mark = document.createElement("button");
       mark.className = moment.edit ? "mark edit" : "mark";
-      mark.title = `Go back to t = ${moment.time.toFixed(3)}${moment.edit ? ", before an edit" : ""}`;
+      mark.title = `Go back to t = ${units.tell("time", moment.time, 3)}${moment.edit ? ", before an edit" : ""}`;
       mark.onclick = () => rewind(moment);
       marks.set(moment, mark);
     }
@@ -1266,6 +1291,8 @@ function endStroke() {
 }
 
 function finishStroke() {
+  // A press too quick for a frame to have caught it still lays down its one dab.
+  if (!stroke!.painted && sim && !busy) paintStroke(1 / 60);
   if (tool() === "Spray" && material === "gas" && performance.now() - stroke!.since > 1500) acts.add("gas sprayed");
   if (["Lasso", "Box select", ...REGION_TOOLS].includes(tool())) return endEdit();
   if (tool() === "Stamp" && sim && !busy) {
@@ -1313,6 +1340,7 @@ function paintStroke(seconds: number) {
     if (!last || Math.hypot(here[0] - last[0], here[1] - last[1]) > 3 * view.scale) stroke!.path.push(here);
     return;
   }
+  stroke!.painted = true;
   // Unwrapped, so a stroke that runs off the canvas goes on outside the box and does not come back across it.
   const from = stroke!.from;
   const to = unwrapped(stroke!.at);
@@ -1368,6 +1396,10 @@ function showRing() {
   ring.style.left = `${centre![0] - radius}px`;
   ring.style.top = `${centre![1] - radius}px`;
   ring.style.width = ring.style.height = `${2 * radius}px`;
+  // Only the part over the canvas shows.
+  const [x, y] = centre!;
+  const past = (edge: number) => `${Math.max(0, edge)}px`;
+  ring.style.clipPath = `inset(${past(radius - y)} ${past(x + radius - canvas.clientWidth)} ${past(y + radius - canvas.clientHeight)} ${past(radius - x)})`;
 }
 
 /** Draw the selection's outline and, during a drag, the arrow of a push or a move. */
@@ -1456,6 +1488,8 @@ const showScalePanel = scalePanel(
 );
 
 function showScaleState() {
+  // Where the pointer was is in the old scale's units until it moves again.
+  $("status-xy").textContent = "";
   $("scale").hidden = !showScale;
   $("toggle-scale").setAttribute("aria-pressed", String(showScale));
   showScalePanel();

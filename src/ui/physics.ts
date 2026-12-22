@@ -90,7 +90,6 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
   panel.append(tabs);
   TABS.forEach((tab, i) => {
     const pick = document.createElement("button");
-    pick.title = tab.about;
     pick.className = "text-button";
     pick.setAttribute("role", "tab");
     pick.textContent = tab.name;

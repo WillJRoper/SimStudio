@@ -49,8 +49,9 @@ export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (com
     scale.title = "Switch between a logarithmic and a linear scale";
     scale.onclick = () => {
       // A logarithmic scale cannot start at or below zero.
-      if (!layer.log && layer.range[0] <= 0) layer.range[0] = layer.range[1] / 1000;
       layer.log = !layer.log;
+      if (layer.log && layer.range[1] <= 0) resetRange(component);
+      else if (layer.log && layer.range[0] <= 0) layer.range[0] = layer.range[1] / 1000;
       changed();
     };
     const bounds = [0, 1].map((side) => {
@@ -62,7 +63,9 @@ export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (com
       input.setAttribute("aria-label", `${component}: ${side ? "top" : "bottom"} of range`);
       input.onchange = () => {
         const value = Number(input.value) / unit(component).per;
-        if (Number.isFinite(value) && (!layer.log || value > 0)) layer.range[side] = value;
+        // Nothing typed, or the same as the other end, is no range at all: the old value stays.
+        const sound = input.value.trim() !== "" && Number.isFinite(value) && value !== layer.range[1 - side];
+        if (sound && (!layer.log || value > 0)) layer.range[side] = value;
         changed();
       };
       return input;

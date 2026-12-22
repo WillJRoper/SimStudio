@@ -10,6 +10,9 @@ export interface Item {
 
 let open: { list: HTMLElement; button: HTMLElement } | null = null;
 
+/** Whether a menu is showing. A press elsewhere while one is only puts it away. */
+export const menuOpen = () => !!open;
+
 function close() {
   open?.list.remove();
   open?.button.setAttribute("aria-expanded", "false");

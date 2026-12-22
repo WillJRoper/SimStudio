@@ -1402,3 +1402,24 @@ kbd {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Menus taller than a short window scroll inside it. */
+.menu-list {
+  max-height: calc(100dvh - 60px);
+  overflow-y: auto;
+}
+
+@media (max-width: 900px), (max-height: 480px) {
+  .links.open {
+    max-height: calc(100dvh - 52px);
+    overflow-y: auto;
+  }
+}
+
+/* A narrow status bar drops what matters least first. */
+@media (max-width: 1250px) {
+  #status-grid,
+  #status-fps {
+    display: none;
+  }
+}
