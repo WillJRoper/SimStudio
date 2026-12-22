@@ -784,9 +784,10 @@ const optionRows: { show(): void }[] = [];
           const kind = slider.kind;
           if (!kind || !sim) return { label: "", per: 1 };
           // A size is kept in cells, and reads as a length once there are real units.
-          const each = kind === "length" ? cell() : 1;
+          const each = kind === "length" ? reach() / options.size : 1;
           const { label, per } = units.of(kind, each * Math.sqrt(slider.min * slider.max));
-          return label ? { label, per: per * each } : { label: "", per: 1 };
+          // Without real units a size reads in cells.
+          return label ? { label, per: per * each } : { label: "", per: kind === "length" ? each / cell() : 1 };
         },
       },
     );
@@ -830,7 +831,7 @@ const optionRows: { show(): void }[] = [];
 /** One line on what the tool in hand does with the material in hand. */
 function hint(): string {
   const what = placingHole() ? "a black hole" : material;
-  const where = selection ? "the selection" : "what is under the ring";
+  const where = selection ? "the selection" : "all that is inside the ring";
   switch (tool()) {
     case "Pencil":
       return placingHole() ? "click to place a black hole" : material === "gas" ? "draw a thin line of gas" : `draw a line of single ${material} particles`;
@@ -1134,8 +1135,10 @@ function beginStroke(at: Point) {
   else stroke = { from: point, at, down: at, origin: point, placed: null, path: [], kept };
 }
 
-/** How far out a stamp reaches. */
-const stampRadius = () => 4 * options.size * cell();
+/** Tools that work on whole objects reach four times as far as a brush of the same size. */
+const wide = () => tool() === "Stamp" || REGION_TOOLS.includes(tool());
+/** How far out the tool in hand reaches from the pointer. */
+const reach = () => (wide() ? 4 : 1) * options.size * cell();
 
 /** Tools that act on the selection, or on a disc under the pointer when there is none. */
 const REGION_TOOLS = ["Move", "Velocity", "Spin"];
@@ -1163,6 +1166,14 @@ async function edit(change: (state: Float32Array<ArrayBuffer>, particles: Float3
   }
 }
 
+/** How far the drag in progress has gone, in the world; a spin counts only what is sideways. Nothing for a mere click. */
+function dragged(): number {
+  const { down, at } = stroke!;
+  if (Math.hypot(at[0] - down[0], at[1] - down[1]) <= 4) return 0;
+  const [from, to] = [unwrapped(down), unwrapped(at)];
+  return tool() === "Spin" ? Math.abs(to[0] - from[0]) : Math.hypot(to[0] - from[0], to[1] - from[1]);
+}
+
 /** Finish a drag with a selecting or region tool. */
 function endEdit() {
   const { down, at, path } = stroke!;
@@ -1171,7 +1182,7 @@ function endEdit() {
   if (tool() === "Box select") selection = dragged ? [from, [to[0], from[1]], to, [from[0], to[1]]] : null;
   else if (tool() === "Lasso") selection = path.length > 2 ? path : null;
   else if (dragged && sim && !busy) {
-    const region = selection ?? disc(from, options.size * cell());
+    const region = selection ?? disc(from, reach());
     const drag: Point = [to[0] - from[0], to[1] - from[1]];
     const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
     if (tool() === "Move") {
@@ -1181,12 +1192,14 @@ function endEdit() {
       });
     } else if (tool() === "Velocity") {
       const speed = PUSH * options.push;
+      note(`pushed at ${units.tell("speed", speed * Math.hypot(...drag))}: press play to see it go`);
       void edit((state, particles) => kick(state, particles, grid, region, () => [speed * drag[0], speed * drag[1]]));
     } else {
       // Dragging right turns it clockwise on screen. The rim moves as fast as the velocity tool would send it.
       const [cx, cy] = middle(region);
       const rim = Math.max(...region.map(([x, y]) => Math.hypot(x - cx, y - cy)));
       const turn = (PUSH * options.push * drag[0]) / rim;
+      note(`turning at ${units.tell("speed", Math.abs(turn) * rim)} at the rim`);
       void edit((state, particles) => kick(state, particles, grid, region, (x, y) => [-turn * (y - cy), turn * (x - cx)]));
     }
   }
@@ -1206,7 +1219,7 @@ function finishStroke() {
   if (["Lasso", "Box select", ...REGION_TOOLS].includes(tool())) return endEdit();
   if (tool() === "Stamp" && sim && !busy) {
     const { origin, down, at } = stroke!;
-    const radius = stampRadius();
+    const radius = reach();
     // A drag throws the stamp: the same speed for the length dragged as the velocity tool gives.
     const [from, to] = [unwrapped(down), unwrapped(at)];
     const thrown = Math.hypot(at[0] - down[0], at[1] - down[1]) > 4;
@@ -1299,7 +1312,7 @@ function showRing() {
   const centre = stroke && tool() === "Stamp" ? stroke.down : hover;
   ring.hidden = !sized || !centre || !sim;
   if (ring.hidden) return;
-  const radius = (tool() === "Stamp" ? stampRadius() : options.size * cell()) / view.scale;
+  const radius = reach() / view.scale;
   ring.style.left = `${centre![0] - radius}px`;
   ring.style.top = `${centre![1] - radius}px`;
   ring.style.width = ring.style.height = `${2 * radius}px`;
@@ -1320,7 +1333,7 @@ function showOverlay() {
     outline = stroke.path;
   } else if (acting && tool() === "Move") {
     const [a, b] = [unwrapped(stroke!.down), unwrapped(stroke!.at)];
-    outline = (selection ?? disc(a, options.size * cell())).map(([x, y]) => [x + b[0] - a[0], y + b[1] - a[1]]);
+    outline = (selection ?? disc(a, reach())).map(([x, y]) => [x + b[0] - a[0], y + b[1] - a[1]]);
   }
   const shape = $("selection");
   shape.toggleAttribute("hidden", !outline || outline.length < 2);
@@ -1338,6 +1351,15 @@ function showOverlay() {
     arrow.setAttribute("y1", String(stroke!.down[1]));
     arrow.setAttribute("x2", String(stroke!.at[0]));
     arrow.setAttribute("y2", String(tool() === "Spin" ? stroke!.down[1] : stroke!.at[1]));
+  }
+  // Beside the arrow's tip: how far a move goes, or how fast a push, a spin's rim or a throw will be.
+  const label = $("arrow-label");
+  const far = acting ? dragged() : 0;
+  label.toggleAttribute("hidden", !(far > 0));
+  if (far > 0) {
+    label.setAttribute("x", String(stroke!.at[0] + 12));
+    label.setAttribute("y", String((tool() === "Spin" ? stroke!.down[1] : stroke!.at[1]) - 8));
+    label.textContent = tool() === "Move" ? units.tell("length", far) : units.tell("speed", PUSH * options.push * far);
   }
 }
 
@@ -1484,6 +1506,30 @@ if (import.meta.env.DEV) {
         const kinds = [0, 0, 0];
         for (let k = 0; k < moment.particles.length; k += PARTICLE_FLOATS) if (moment.particles[k + 4] > 0) kinds[moment.particles[k + 5]]++;
         return { time: moment.time, ...moment.sums, kinds, dt: sim!.dt, options: { ...options }, tool: tool(), material };
+      },
+      /** Where the gas denser than `above` and the particles are, on average, and how fast they move. */
+      async where(above = 0.1) {
+        while (busy) await new Promise((done) => setTimeout(done, 20));
+        const { state, particles, time } = await capture(false);
+        const gas = [0, 0, 0, 0, 0];
+        for (let k = 0; k < state.length; k += 4) {
+          if (state[k] < above) continue;
+          const cellAt = k / 4;
+          gas[0] += state[k];
+          gas[1] += state[k] * ((cellAt % sim!.nx) + 0.5) * cell();
+          gas[2] += state[k] * (Math.floor(cellAt / sim!.nx) + 0.5) * cell();
+          gas[3] += state[k + 1];
+          gas[4] += state[k + 2];
+        }
+        const dots = [0, 0, 0, 0, 0];
+        for (let k = 0; k < particles.length; k += PARTICLE_FLOATS) {
+          const mass = particles[k + 4];
+          if (!(mass > 0)) continue;
+          dots[0] += mass;
+          for (let i = 0; i < 4; i++) dots[i + 1] += mass * particles[k + i];
+        }
+        const mean = (sum: number[]) => sum.slice(1).map((v) => Number((v / sum[0]).toFixed(4)));
+        return { time, gas: mean(gas), particles: mean(dots) };
       },
     },
   });

@@ -77,8 +77,8 @@ export class Units {
     // Nothing at all reads in the unit one solver unit would.
     const real = Math.abs(value || 1) * this.base[kind];
     const ladder = LADDERS[kind];
-    // The largest unit the value comes to at least a tenth of: half a parsec, not 100,000 AU.
-    const [label, size] = [...ladder].reverse().find(([, each]) => real >= 0.1 * each) ?? ladder[0];
+    // The largest unit the value comes to at least half of: half a parsec, not 100,000 AU.
+    const [label, size] = [...ladder].reverse().find(([, each]) => real >= 0.5 * each) ?? ladder[0];
     return { label, per: this.base[kind] / size };
   }
 

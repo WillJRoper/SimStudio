@@ -36,17 +36,17 @@
  },
  {
   "name": "Move",
-  "does": "Drag the selection, or what is under the ring, to somewhere else.",
+  "does": "Drag the selection, or what is inside the ring, to somewhere else. Size sets the ring.",
   "path": "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"
  },
  {
   "name": "Velocity",
-  "does": "Drag to push the selection, or what is under the ring: a longer drag is a harder push.",
+  "does": "Drag to push the selection, or everything inside the ring: a longer drag is a harder push, and the speed shows as you drag. Size the ring to take in the whole object.",
   "path": "M4 18a2 2 0 104 0 2 2 0 10-4 0M8 16L19 5M12 5h7v7"
  },
  {
   "name": "Spin",
-  "does": "Drag sideways to set the selection, or what is under the ring, turning.",
+  "does": "Drag sideways to set the selection, or everything inside the ring, turning.",
   "path": "M19.5 12a7.5 7.5 0 11-2.500-5.600M17 2.500v4h-4M12 12h.01"
  },
  {

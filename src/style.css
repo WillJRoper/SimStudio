@@ -1387,3 +1387,12 @@ kbd {
 .scale .scale-row {
   margin-bottom: 0;
 }
+
+/* What the arrow of a push, spin, throw or move comes to. */
+.overlay text {
+  fill: #f6f0e4;
+  stroke: #0a0f12;
+  stroke-width: 3;
+  paint-order: stroke;
+  font-size: 12px;
+}
