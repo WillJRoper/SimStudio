@@ -12,7 +12,7 @@ import { GasSim, PLAIN, type Physics, type Start } from "./sim/gas";
 import { read, refit, write, type Saved } from "./file";
 import { MAX_PARTICLES, PARTICLE_FLOATS } from "./sim/gravity";
 import { sample, SCENES } from "./sim/scenes";
-import { disc, kick, middle, move } from "./edit";
+import { area, balance, disc, kick, middle, move } from "./edit";
 import { spare, type Moment } from "./history";
 import { LESSONS, reached, type Lesson } from "./lessons";
 import { phase, sums } from "./readouts";
@@ -103,8 +103,6 @@ const sceneNamed = (name: string | null) => SCENES.findIndex((s) => s.name === n
 let sceneIndex = sceneNamed(linked.get("scene")) >= 0 ? sceneNamed(linked.get("scene")) : sceneNamed("blank canvas");
 // A link pasted into this tab changes only what is after the #: load it as a fresh visit would.
 addEventListener("hashchange", () => location.reload());
-/** Index into PRESETS, or -1 once the layers have been changed by hand. */
-let presetIndex = 0;
 const layers = startingLayers();
 for (const component of COMPONENTS) {
   const map = saved(`map.${component}`) as MapName;
@@ -160,7 +158,6 @@ function resetRange(component: Component) {
 
 /** Switch to a one-click view. Components the scene lacks stay hidden. */
 function applyPreset(index: number) {
-  presetIndex = index;
   for (const component of COMPONENTS) {
     const property = PRESETS[index].show[component];
     layers[component].visible = property !== undefined && present.has(component);
@@ -175,7 +172,6 @@ const showLayerRows = layersPanel(
   layers,
   resetRange,
   () => {
-    presetIndex = -1;
     showLayerState();
   },
   layerUnit,
@@ -183,7 +179,6 @@ const showLayerRows = layersPanel(
 
 /** Bring every control and the colourbars in step with `layers`. */
 function showLayerState() {
-  $("preset").textContent = `view:${presetIndex < 0 ? "custom" : PRESETS[presetIndex].name}`;
   for (const component of COMPONENTS) save(`map.${component}`, layers[component].map);
   showLayerRows();
 
@@ -304,15 +299,6 @@ function loadScene() {
   showTime();
 }
 
-// Step to the next preset that shows something in this scene.
-// The view menu: the one-click views this scene can show, then the colourbar and the theme.
-menu($("preset"), () => [
-  ...PRESETS.map((preset, i) => ({ label: preset.name, checked: i === presetIndex, run: () => applyPreset(i) })).filter((_, i) =>
-    COMPONENTS.some((c) => PRESETS[i].show[c] && present.has(c)),
-  ),
-  { label: "colourbar", checked: showColourbar, rule: true, run: toggleColourbar },
-  { label: `${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
-]);
 
 // On a phone the top bar's links sit behind the menu button.
 $("menu").onclick = () => {
@@ -535,6 +521,8 @@ menu($("lessons"), () => LESSONS.map((each) => ({ label: each.name, checked: eac
 menu($("help"), () => [
   { label: "tour", run: () => tour(TOUR) },
   { label: "keys", run: () => void ask(KEY_HELP, "close", "") },
+  { label: "colourbar", checked: showColourbar, rule: true, run: toggleColourbar },
+  { label: `${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
 ]);
 
 // --- Playback --------------------------------------------------------------
@@ -553,6 +541,11 @@ let playing = false;
 let speed = 1;
 
 function applyPlayback() {
+  // A selection marks a place: once things move, what it held is somewhere else.
+  if (playing && selection) {
+    selection = null;
+    showPainting();
+  }
   $("play").textContent = playing ? "pause" : "play";
   $("speed").innerHTML = keyed("speed", `×${speed}`);
 }
@@ -629,24 +622,27 @@ let spaceHeld = false;
 // Tapping space without dragging plays or pauses. Letters pick tools, "." steps.
 let spacePanned = false;
 addEventListener("keydown", (e) => {
-  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
+  // Sliders and menus hold the focus after a click but take no typing.
+  const typing = e.target instanceof HTMLInputElement && e.target.type !== "range";
   if (!typing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
     e.preventDefault();
     if (e.shiftKey) redo();
     else void undo();
   }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.code === "Space" && !(e.target instanceof HTMLButtonElement)) {
+  if (e.code === "Space") {
     if (!spaceHeld) spacePanned = false;
     spaceHeld = true;
     canvas.classList.add("grab");
     e.preventDefault();
   } else if (e.key === "Escape") {
-    selection = null;
+    // Escape calls off a drag in progress; otherwise it drops the selection.
+    if (stroke) stroke = null;
+    else selection = null;
     showPainting();
   } else if (e.key === ".") {
     $("step").click();
-  } else if (!e.repeat) {
+  } else if (!e.repeat && !stroke) {
     const picked = icons.findIndex((icon) => KEYS[icon.name] === e.key.toLowerCase());
     if (picked < 0) return;
     activeTool = picked;
@@ -655,10 +651,17 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => {
   if (e.code === "Space" && spaceHeld) {
+    // A focused button would take the space as a press of its own.
+    e.preventDefault();
     spaceHeld = false;
     canvas.classList.remove("grab");
     if (!spacePanned) $("play").click();
   }
+});
+// The key may come up while another window has the focus.
+addEventListener("blur", () => {
+  spaceHeld = false;
+  canvas.classList.remove("grab");
 });
 
 const pointers = new Map<number, [number, number]>();
@@ -939,7 +942,6 @@ function reveal(component: Component) {
   if (layers[component].visible) return;
   layers[component].visible = true;
   resetRange(component);
-  presetIndex = -1;
   showLayerState();
 }
 
@@ -1059,7 +1061,7 @@ async function remember(edit = false) {
     // Carrying on from an earlier moment starts a new timeline: what came after it is forgotten.
     moments = moments.filter((each) => each.time <= moment.time);
     moments.push(moment);
-    if (moments.length > KEEP) moments.splice(spare(moments.map((m) => m.time), moment.time), 1);
+    if (moments.length > KEEP) moments.splice(spare(moments.map((m) => m.time), moment.time, moments.map((m) => m.edit)), 1);
     if (edit) undone = [];
     lastKept = performance.now();
   } finally {
@@ -1089,6 +1091,8 @@ function rewind(moment: Moment) {
   if (!sim || busy) return;
   playing = false;
   stroke = null;
+  // The outline marks a place, and what was in it may not be there at another time.
+  selection = null;
   sim.restore(moment.state, moment.particles, moment.time);
   applyPlayback();
   showTime();
@@ -1211,7 +1215,7 @@ function endEdit() {
   const [from, to] = [unwrapped(down), unwrapped(at)];
   const dragged = Math.hypot(at[0] - down[0], at[1] - down[1]) > 4;
   if (tool() === "Box select") selection = dragged ? [from, [to[0], from[1]], to, [from[0], to[1]]] : null;
-  else if (tool() === "Lasso") selection = path.length > 2 ? path : null;
+  else if (tool() === "Lasso") selection = path.length > 2 && area(path) > 4 * cell() ** 2 ? path : null;
   else if (dragged && sim && !busy) {
     const region = selection ?? disc(from, reach());
     const drag: Point = [to[0] - from[0], to[1] - from[1]];
@@ -1227,11 +1231,16 @@ function endEdit() {
       void edit((state, particles) => kick(state, particles, grid, region, () => [speed * drag[0], speed * drag[1]]));
     } else {
       // Dragging right turns it clockwise on screen. The rim moves as fast as the velocity tool would send it.
-      const [cx, cy] = middle(region);
-      const rim = Math.max(...region.map(([x, y]) => Math.hypot(x - cx, y - cy)));
-      const turn = (PUSH * options.push * drag[0]) / rim;
-      note(`turning at ${units.tell("speed", Math.abs(turn) * rim)} at the rim`);
-      void edit((state, particles) => kick(state, particles, grid, region, (x, y) => [-turn * (y - cy), turn * (x - cx)]));
+      const speed = PUSH * options.push * drag[0];
+      note(`turning ${speed > 0 ? "clockwise" : "anticlockwise"} at ${units.tell("speed", Math.abs(speed))} at the rim`);
+      void edit((state, particles) => {
+        // It turns about where its mass sits, not the middle of the outline, so it does not also drift.
+        // The rim is the edge of the matter, taken as twice its typical distance out, or of the region if that is nearer.
+        const { centre, spread } = balance(state, particles, grid, region);
+        const [cx, cy] = centre;
+        const rim = Math.min(2 * spread || Infinity, Math.max(...region.map(([x, y]) => Math.hypot(x - cx, y - cy))));
+        kick(state, particles, grid, region, (x, y) => [(-speed * (y - cy)) / rim, (speed * (x - cx)) / rim]);
+      });
     }
   }
   stroke = null;
@@ -1263,7 +1272,7 @@ function finishStroke() {
       const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
       if (thrown) void edit((state) => kick(state, new Float32Array(0), grid, disc(from, radius), () => [vx, vy]));
     } else {
-      const rows = stamp(options.stamp, origin, radius, options.density, physics.gravity ? physics.strength : 0, choices.turns === "clockwise");
+      const rows = stamp(options.stamp, origin, radius, options.density, physics.gravity ? physics.strength : 0, choices.turns === "anticlockwise");
       void put(rows.map(([x, y, u, v, ...rest]) => [x, y, u + vx, v + vy, ...rest]));
     }
   }

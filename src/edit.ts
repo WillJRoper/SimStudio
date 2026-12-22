@@ -24,16 +24,19 @@ export const middle = (region: Point[]): Point => [
   region.reduce((sum, p) => sum + p[1], 0) / region.length,
 ];
 
-/** Whether a point lies inside an outline (even-odd rule). */
+/** Whether a point lies inside an outline. An outline that crosses itself holds everything it goes round. */
 export function within(region: Point[], x: number, y: number): boolean {
-  let inside = false;
+  let turns = 0;
   for (let i = 0, j = region.length - 1; i < region.length; j = i++) {
     const [xi, yi] = region[i];
     const [xj, yj] = region[j];
-    if (yi > y !== yj > y && x < xi + ((y - yi) * (xj - xi)) / (yj - yi)) inside = !inside;
+    if (yi > y !== yj > y && x < xi + ((y - yi) * (xj - xi)) / (yj - yi)) turns += yi > yj ? 1 : -1;
   }
-  return inside;
+  return turns !== 0;
 }
+
+/** The area an outline encloses. */
+export const area = (region: Point[]): number => Math.abs(region.reduce((sum, [x, y], i) => sum + x * region[(i + 1) % region.length][1] - region[(i + 1) % region.length][0] * y, 0)) / 2;
 
 /**
  * A test for the region on a grid: given a point, the copy of it that lies in
@@ -84,25 +87,60 @@ export function kick(state: Float32Array, particles: Float32Array, grid: Grid, r
 }
 
 /**
- * Carry the gas and particles in a region across by `offset`. What is left
- * behind is still gas like the thinnest that was lifted, which stands for the
- * surroundings: a vacuum there would pull everything round it in.
- * Gas moves by whole cells; the offset actually used is returned.
- * What leaves an open box is lost.
+ * Where the mass in a region sits: its centre, and how far out from there it
+ * typically lies. With nothing in the region, the middle of the outline.
+ */
+export function balance(state: Float32Array, particles: Float32Array, grid: Grid, region: Point[]): { centre: Point; spread: number } {
+  const found: [number, number, number][] = cellsIn(region, grid).map(({ k, at }) => [at[0], at[1], state[k] / grid.cellsPerUnit ** 2]);
+  const find = finder(region, grid);
+  for (let p = 0; p < particles.length; p += FLOATS) {
+    const at = find(particles[p], particles[p + 1]);
+    if (at && particles[p + 4] > 0) found.push([at[0], at[1], particles[p + 4]]);
+  }
+  const mass = found.reduce((sum, each) => sum + each[2], 0);
+  if (!(mass > 0)) return { centre: middle(region), spread: 0 };
+  const centre: Point = [found.reduce((sum, each) => sum + each[0] * each[2], 0) / mass, found.reduce((sum, each) => sum + each[1] * each[2], 0) / mass];
+  const spread = Math.sqrt(found.reduce((sum, [x, y, m]) => sum + m * ((x - centre[0]) ** 2 + (y - centre[1]) ** 2), 0) / mass);
+  return { centre, spread };
+}
+
+/**
+ * Carry the gas and particles in a region across by `offset`. The gas where
+ * it lands changes places with it, so nothing is made or lost and what flows
+ * past keeps flowing. Gas moves by whole cells; the offset actually used is
+ * returned. What leaves an open box is lost, and thin still gas is left
+ * where it was.
  */
 export function move(state: Float32Array, particles: Float32Array, grid: Grid, region: Point[], offset: Point): Point {
   const { nx, ny, cellsPerUnit, open } = grid;
   const [di, dj] = [Math.round(offset[0] * cellsPerUnit), Math.round(offset[1] * cellsPerUnit)];
   const used: Point = [di / cellsPerUnit, dj / cellsPerUnit];
 
-  const lifted = cellsIn(region, grid).map(({ k }) => ({ k, gas: state.slice(k, k + 4) }));
-  const thinnest = lifted.reduce((least, each) => (each.gas[0] < least[0] ? each.gas : least), lifted[0]?.gas ?? new Float32Array(4));
-  const heat = Math.max(thinnest[3] - (0.5 * (thinnest[1] ** 2 + thinnest[2] ** 2)) / thinnest[0], 0);
-  for (const { k } of lifted) state.set([thinnest[0], 0, 0, heat], k);
-  for (const { k, gas } of lifted) {
-    let [i, j] = [((k / 4) % nx) + di, Math.floor(k / 4 / nx) + dj];
+  /** The cell `steps` moves on from cell `k`, or -1 off an open box. */
+  const shifted = (k: number, steps: number): number => {
+    let [i, j] = [((k / 4) % nx) + steps * di, Math.floor(k / 4 / nx) + steps * dj];
     if (!open) [i, j] = [((i % nx) + nx) % nx, ((j % ny) + ny) % ny];
-    if (i >= 0 && j >= 0 && i < nx && j < ny) state.set(gas, 4 * (j * nx + i));
+    return i >= 0 && j >= 0 && i < nx && j < ny ? 4 * (j * nx + i) : -1;
+  };
+  const before = state.slice();
+  const lifted = new Set(cellsIn(region, grid).map(({ k }) => k));
+  // A region that covers the same cells after the move, or does not move at all, has nothing to carry.
+  if (di !== 0 || dj !== 0) {
+    let thinnest = -1;
+    for (const k of lifted) if (thinnest < 0 || before[k] < before[thinnest]) thinnest = k;
+    const heat = thinnest < 0 ? 0 : Math.max(before[thinnest + 3] - (0.5 * (before[thinnest + 1] ** 2 + before[thinnest + 2] ** 2)) / before[thinnest], 0);
+    // Cells nothing moves into are emptied first; those the displaced gas goes back to are filled below.
+    for (const k of lifted) if (!lifted.has(shifted(k, -1))) state.set([before[thinnest], 0, 0, heat], k);
+    for (const k of lifted) {
+      const to = shifted(k, 1);
+      if (to < 0) continue;
+      state.set(before.subarray(k, k + 4), to);
+      if (lifted.has(to)) continue;
+      // The gas that was there goes back along the move to the cell left empty at the far end.
+      let back = k;
+      for (let n = 0; n < nx + ny && lifted.has(shifted(back, -1)); n++) back = shifted(back, -1);
+      state.set(before.subarray(to, to + 4), back);
+    }
   }
 
   const find = finder(region, grid);
