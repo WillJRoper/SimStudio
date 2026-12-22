@@ -29,8 +29,8 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Scene | `scene:` menu, top right |
 | Scale | `scale` says what the box stands for: a planetary system, a star-forming cloud, a galaxy, a galaxy cluster, or a typed width and mass. Lengths, masses, times and temperatures then read in real units; the solver is unchanged. Built-in scenes come with their own scale; a blank canvas takes yours |
 | File | `file` menu: `new` (blank canvas), `open…` and `save` (a `.simstudio` file holding everything), `save picture` (PNG), `record video`, `copy link` (the scene, physics settings and scale, not the paint) |
-| What is shown | `layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range; the colourbar and the theme are under `help` |
-| Readouts | `readouts` opens plots of energy and mass over time and of gas temperature against density, drawn from the tape |
+| What is shown | `layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range; the colourbars run along the bottom of the canvas, and clicking one opens the panel. Hiding them and the theme are under `help` |
+| Readouts | `readouts` has two tabs. `at a glance`: masses, the share of gas turned to stars, rates, and what is under the cursor or in the selection (with whether gravity is winning there). `plots`: star formation and black hole feeding over time, and gas temperature against density. All read from the tape, so they lag a little while playing |
 | Help | Hover over any control for a tooltip. A tour of the page runs on the first visit; `help` and `file` bring it back. `help` also lists the keys |
 
 ## Lessons, kiosk, deploying

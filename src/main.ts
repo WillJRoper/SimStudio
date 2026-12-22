@@ -15,7 +15,7 @@ import { sample, SCENES } from "./sim/scenes";
 import { area, balance, disc, kick, middle, move } from "./edit";
 import { spare, type Moment } from "./history";
 import { LESSONS, reached, type Lesson } from "./lessons";
-import { phase, sums } from "./readouts";
+import { extremes, held, phase, sums } from "./readouts";
 import { fillGas, fillParticles, flood, MATERIALS, PARTICLE_MASS, scatter, stamp, STAMPS, type Material, type Stamp } from "./tools";
 import { $, keyed, save, saved } from "./ui/dom";
 import { tooltips, tour, type Stop } from "./ui/guide";
@@ -190,14 +190,12 @@ function showLayerState() {
     const [lo, hi] = range;
     const { label, per } = layerUnit(component);
     const tick = (value: number) => (label ? compact(value * per) : format(value));
-    const ticks = [4, 3, 2, 1, 0].map((k) => `<span>– ${tick(log ? lo * (hi / lo) ** (k / 4) : lo + ((hi - lo) * k) / 4)}</span>`);
+    const ticks = [0, 1, 2].map((k) => `<span>${tick(log ? lo * (hi / lo) ** (k / 2) : lo + ((hi - lo) * k) / 2)}</span>`);
     return `<div class="colourbar-item">
-      <button class="text-button" data-component="${component}" aria-label="Change colour map for ${component}">map:${map}</button>
-      <div class="colourbar-body">
-        <div class="colourbar-bar" style="background:${cssGradient(map)}"></div>
-        <div class="colourbar-ticks">${ticks.join("")}</div>
-      </div>
-      <div class="colourbar-name">${glyph(component)}<span>${component}<br>${property}${label ? `<br>${label}` : ""}</span></div>
+      <div class="colourbar-name">${glyph(component)}<span>${component} ${property}${label ? ` (${label})` : ""}</span>
+        <button class="text-button" data-component="${component}" title="Change the colour map" aria-label="Change colour map for ${component}">${map}</button></div>
+      <div class="colourbar-bar" style="background:${cssGradient(map)}"></div>
+      <div class="colourbar-ticks">${ticks.join("")}</div>
     </div>`;
   });
   $("colourbar").innerHTML = bars.join("");
@@ -721,6 +719,7 @@ canvas.addEventListener("pointermove", (e) => {
   $("status-xy").innerHTML = `${keyed("x", units.tell("length", wx, 3))} ${keyed("y", units.tell("length", wy, 3))}`;
 
   hover = now;
+  probe();
   if (stroke) stroke.at = now;
 
   const before = pointers.get(e.pointerId);
@@ -1142,7 +1141,28 @@ const drawReadouts = readoutsPanel($("readouts"));
 function showReadouts(last = moments.at(-1)) {
   $("readouts").hidden = !readoutsOpen;
   $("toggle-readouts").setAttribute("aria-pressed", String(readoutsOpen));
-  if (readoutsOpen && last) drawReadouts(moments.map((m) => ({ time: m.time, ...m.sums })), phase(last.state, physics.gamma, BINS), (kind, value) => units.tell(kind, value));
+  if (!readoutsOpen || !last || !sim) return;
+  // What is under the cursor or in the selection is read from the latest moment kept, so while playing it runs a little behind.
+  const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
+  const region = selection ?? (hover && !stroke ? disc(world(hover), 2 * cell()) : null);
+  drawReadouts({
+    history: moments.map((m) => ({ time: m.time, ...m.sums })),
+    spread: phase(last.state, physics.gamma, BINS),
+    ...extremes(last.state, physics.gamma),
+    spot: region && { name: selection ? "in the selection" : "under the cursor", held: held(last.state, last.particles, grid, region, physics.gamma), selected: !!selection },
+    gravity: physics.gravity ? physics.strength : 0,
+    dense: physics.forming ? physics.dense : null,
+    tell: (kind, value) => units.tell(kind, value),
+  });
+}
+let probing = 0;
+/** Read what is under the cursor again, a few times a second at most. */
+function probe() {
+  if (!readoutsOpen || probing) return;
+  probing = setTimeout(() => {
+    probing = 0;
+    showReadouts();
+  }, 120);
 }
 $("toggle-readouts").onclick = () => {
   togglePanel("readouts");

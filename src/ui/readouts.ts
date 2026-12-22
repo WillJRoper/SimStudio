@@ -1,93 +1,229 @@
-// The readouts panel: plots of what the simulation has been doing, drawn from the tape's moments.
+// The readouts panel: what the simulation is doing, as plain numbers at a glance and as a few plots.
 
-import { PHASE, type Sums } from "../readouts";
+import { PHASE, pull, rates, type Held, type Sums } from "../readouts";
 import type { Kind } from "../units";
 
 const BINS = 48;
-const [W, H] = [300, 96];
+const W = 300;
 
-/** A canvas of the plots' size, sharp on dense screens, with a caption over it. */
-function plot(panel: HTMLElement, caption: string, height = H): [CanvasRenderingContext2D, HTMLElement] {
-  const key = document.createElement("div");
-  key.className = "plot-key";
-  key.textContent = caption;
+/** What the panel is drawn from. */
+export interface Shown {
+  /** Totals at each moment kept, oldest first. */
+  history: (Sums & { time: number })[];
+  /** The latest spread of gas over density and temperature, `BINS` boxes each way. */
+  spread: Float32Array;
+  hottest: number;
+  densest: number;
+  /** What lies under the cursor or in the selection, if either is there. */
+  spot: { name: string; held: Held; selected: boolean } | null;
+  /** Gravity's strength, 0 when it is off. */
+  gravity: number;
+  /** The density above which stars form, when they do. */
+  dense: number | null;
+  tell: (kind: Kind, value: number) => string;
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") => {
+  const made = document.createElement(tag);
+  made.className = className;
+  made.textContent = text;
+  return made;
+};
+
+/** A small trend line of a series, as wide as it is given. */
+function spark(values: number[]): string {
+  const top = Math.max(...values, 1e-30);
+  if (values.length < 2) return "";
+  const points = values.map((value, i) => `${((i / (values.length - 1)) * 60).toFixed(1)},${(15 - (value / top) * 13).toFixed(1)}`);
+  return `<svg viewBox="0 0 60 16" class="spark" aria-hidden="true"><polyline points="${points.join(" ")}"/></svg>`;
+}
+
+/** A plot canvas, sharp on dense screens, under a heading and a line saying how to read it. */
+function plot(parent: HTMLElement, title: string, reading: string, height: number) {
+  const wrap = el("div", "plot");
+  const note = el("p", "plot-reading", reading);
   const canvas = document.createElement("canvas");
   const dpr = Math.min(devicePixelRatio, 2);
   [canvas.width, canvas.height] = [W * dpr, height * dpr];
   canvas.style.aspectRatio = `${W} / ${height}`;
   const ctx = canvas.getContext("2d")!;
   ctx.scale(dpr, dpr);
-  panel.append(key, canvas);
-  return [ctx, key];
+  wrap.append(el("div", "plot-title", title), canvas, note);
+  parent.append(wrap);
+  return { wrap, ctx, note, height };
 }
 
 /**
- * Build the panel inside `panel`. Returns a function that redraws it from the
- * history of totals, each with its time, and the latest spread of gas over
- * density and temperature (`BINS` boxes each way).
+ * Build the panel inside `panel`. Returns a function that redraws it.
  */
-export function readoutsPanel(panel: HTMLElement): (history: (Sums & { time: number })[], spread: Float32Array, tell: (kind: Kind, value: number) => string) => void {
-  const [energy, energyKey] = plot(panel, "");
-  const [mass, massKey] = plot(panel, "");
-  const [diagram, diagramKey] = plot(panel, "", 150);
+export function readoutsPanel(panel: HTMLElement): (shown: Shown) => void {
+  let tab: "glance" | "plots" = "glance";
+  let latest: Shown | null = null;
 
-  const lines = (ctx: CanvasRenderingContext2D, key: HTMLElement, history: (Sums & { time: number })[], series: [string, string, (s: Sums) => number][], tell: (value: number) => string) => {
-    const style = getComputedStyle(panel);
-    ctx.clearRect(0, 0, W, H);
-    const top = Math.max(1e-30, ...history.flatMap((s) => series.map(([, , get]) => get(s))));
-    const [t0, t1] = [history[0]?.time ?? 0, history.at(-1)?.time ?? 0];
-    ctx.lineWidth = 1.5;
-    for (const [, colour, get] of series) {
-      ctx.strokeStyle = style.getPropertyValue(colour);
-      ctx.beginPath();
-      history.forEach((s, i) => {
-        const x = t1 > t0 ? ((s.time - t0) / (t1 - t0)) * W : W;
-        ctx[i ? "lineTo" : "moveTo"](x, H - 2 - (get(s) / top) * (H - 6));
-      });
-      ctx.stroke();
-    }
-    const last = history.at(-1);
-    key.innerHTML = series
-      .map(([name, colour, get]) => `<span style="color:var(${colour})">■</span> ${name} ${last ? tell(get(last)) : ""}`)
-      .join("  ");
+  const tabs = el("div", "switches");
+  const pages = { glance: el("div", "glance"), plots: el("div", "plots") };
+  const buttons = (["glance", "plots"] as const).map((name) => {
+    const button = el("button", "text-button", name === "glance" ? "at a glance" : "plots");
+    button.onclick = () => {
+      tab = name;
+      if (latest) draw(latest);
+    };
+    tabs.append(button);
+    return [name, button] as const;
+  });
+  panel.append(tabs, pages.glance, pages.plots);
+
+  const stars = plot(pages.plots, "stars forming", "", 90);
+  const holes = plot(pages.plots, "black holes feeding", "", 90);
+  const diagram = plot(pages.plots, "the state of the gas", "", 190);
+
+  const colour = (name: string) => getComputedStyle(panel).getPropertyValue(name);
+  const write = (ctx: CanvasRenderingContext2D, text: string, x: number, y: number, align: CanvasTextAlign = "left", name = "--mute") => {
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.textAlign = align;
+    ctx.fillStyle = colour(name);
+    ctx.fillText(text, x, y);
   };
 
-  return (history, spread, tell) => {
-    const ends = (kind: Kind, [low, high]: readonly [number, number]) => `${tell(kind, 10 ** low)} to ${tell(kind, 10 ** high)}`;
-    diagramKey.textContent = `gas: temperature ↑ (${ends("temperature", PHASE.temperature)}) against density → (${ends("density", PHASE.density)})`;
-    lines(energy, energyKey, history, [
-      ["motion", "--mint", (s) => s.motion],
-      ["heat", "--coral", (s) => s.heat],
-    ], (value) => tell("energy", value));
-    lines(mass, massKey, history, [
-      ["gas", "--mint", (s) => s.gas],
-      ["stars", "--gold", (s) => s.stars],
-      ["dark matter", "--mute", (s) => s.dark],
-      ["black holes", "--coral", (s) => s.holes],
-    ], (value) => tell("mass", value));
+  /** A rate against time, filled under the line, with its peak and its span of time marked. */
+  const history = (
+    { ctx, height, note }: ReturnType<typeof plot>,
+    series: [number, number][],
+    line: string,
+    shown: Shown,
+    what: string,
+  ) => {
+    const { tell } = shown;
+    ctx.clearRect(0, 0, W, height);
+    const [left, base] = [4, height - 14];
+    const top = Math.max(...series.map(([, rate]) => rate), 1e-30);
+    const [t0, t1] = [shown.history[0]?.time ?? 0, series.at(-1)?.[0] ?? 0];
+    const x = (time: number) => left + (t1 > t0 ? (time - t0) / (t1 - t0) : 1) * (W - 2 * left);
+    const y = (rate: number) => base - (rate / top) * (base - 14);
+    ctx.beginPath();
+    ctx.moveTo(x(t0), base);
+    for (const [time, rate] of series) ctx.lineTo(x(time), y(rate));
+    ctx.lineTo(x(t1), base);
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle = colour(line);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    series.forEach(([time, rate], i) => ctx[i ? "lineTo" : "moveTo"](x(time), y(rate)));
+    ctx.strokeStyle = colour(line);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = colour("--line");
+    ctx.fillRect(left, base, W - 2 * left, 1);
+    const any = series.some(([, rate]) => rate > 0);
+    if (any) write(ctx, `peak ${tell("rate", top)}`, left, 10);
+    write(ctx, tell("time", t0), left, height - 3);
+    write(ctx, `time → ${tell("time", t1)}`, W - left, height - 3, "right");
+    const now = series.at(-1)?.[1] ?? 0;
+    note.textContent = !any ? `No ${what} yet. Press play and watch this fill.` : `Now: ${tell("rate", now)}. Higher means faster ${what}.`;
+  };
 
-    // The phase diagram: brighter where more gas sits, on a log scale.
-    const style = getComputedStyle(panel);
-    diagram.fillStyle = style.getPropertyValue("--well");
-    diagram.fillRect(0, 0, W, 150);
+  const phase = ({ ctx, height }: ReturnType<typeof plot>, shown: Shown) => {
+    const { tell, spread } = shown;
+    const [left, base] = [4, height - 14];
+    const [w, h] = [W - 2 * left, base - 2];
+    ctx.clearRect(0, 0, W, height);
     const most = Math.max(...spread);
-    diagram.fillStyle = style.getPropertyValue("--mint");
-    const [bw, bh] = [W / BINS, 150 / BINS];
+    ctx.fillStyle = colour("--mint");
+    const [bw, bh] = [w / BINS, h / BINS];
     for (let j = 0; j < BINS; j++) {
       for (let i = 0; i < BINS; i++) {
         const share = spread[j * BINS + i] / most;
         if (!(share > 0)) continue;
-        diagram.globalAlpha = Math.max(0.08, 1 + Math.log10(share) / 4);
-        diagram.fillRect(i * bw, 150 - (j + 1) * bh, bw + 0.5, bh + 0.5);
+        ctx.globalAlpha = Math.max(0.1, 1 + Math.log10(share) / 4);
+        ctx.fillRect(left + i * bw, base - (j + 1) * bh, bw + 0.5, bh + 0.5);
       }
     }
-    diagram.globalAlpha = 1;
-    // Faint lines at density 1 and temperature 1.
-    diagram.fillStyle = style.getPropertyValue("--mute");
-    const one = (range: readonly [number, number]) => -range[0] / (range[1] - range[0]);
-    diagram.fillRect(one(PHASE.density) * W, 0, 0.5, 150);
-    diagram.fillRect(0, 150 - one(PHASE.temperature) * 150, W, 0.5);
+    ctx.globalAlpha = 1;
+    const along = (value: number, [low, high]: readonly [number, number]) => (Math.log10(value) - low) / (high - low);
+    // Where stars form: to the right of this line.
+    if (shown.dense) {
+      const x = left + along(shown.dense, PHASE.density) * w;
+      ctx.fillStyle = colour("--gold");
+      ctx.fillRect(x, 2, 1, h);
+      write(ctx, "stars can form →", x - 4, h / 2, "right", "--gold");
+    }
+    // The four corners, in words.
+    write(ctx, "hot, thin", left + 3, 12);
+    write(ctx, "hot, dense", W - left - 3, 12, "right");
+    write(ctx, "cold, thin", left + 3, base - 5);
+    write(ctx, "cold, dense", W - left - 3, base - 5, "right");
+    ctx.fillStyle = colour("--line");
+    ctx.fillRect(left, base, w, 1);
+    const ends = (kind: Kind, [low, high]: readonly [number, number]) => [tell(kind, 10 ** low), tell(kind, 10 ** high)];
+    const [thin, thick] = ends("density", PHASE.density);
+    write(ctx, thin, left, height - 3);
+    write(ctx, `density → ${thick}`, W - left, height - 3, "right");
+    const [cold, hot] = ends("temperature", PHASE.temperature);
+    diagram.note.textContent = `Each speck is gas at that density and temperature; stronger colour means more of it. Temperature runs up the side, from ${cold} to ${hot}. Gas moves down as it cools and right as it is squeezed.`;
   };
+
+  const glance = (shown: Shown) => {
+    const { history: past, tell, spot } = shown;
+    const last = past.at(-1);
+    if (!last) return;
+    const trend = (get: (s: Sums) => number) => spark(past.map(get));
+    const rate = (get: (s: Sums) => number) => rates(past, (i) => get(past[i])).at(-1)?.[1] ?? 0;
+    const row = (name: string, value: string, extra = "") => `<div class="fact"><span>${name}</span><b>${value}</b>${extra}</div>`;
+    const part = (title: string, rows: string[]) => `<div class="facts"><div class="plot-title">${title}</div>${rows.join("")}</div>`;
+    const baryons = last.gas + last.stars;
+
+    const whole = [row("gas", tell("mass", last.gas), trend((s) => s.gas))];
+    if (last.stars > 0) {
+      whole.push(row("stars", tell("mass", last.stars), trend((s) => s.stars)));
+      whole.push(row("gas turned to stars", `${((100 * last.stars) / baryons).toFixed(last.stars / baryons < 0.1 ? 1 : 0)}%`));
+      whole.push(row("stars forming at", tell("rate", rate((s) => s.stars))));
+    }
+    if (last.dark > 0) whole.push(row("dark matter", tell("mass", last.dark)));
+    if (last.holes > 0) {
+      whole.push(row("black holes", tell("mass", last.holes), trend((s) => s.holes)));
+      whole.push(row("black holes feeding at", tell("rate", rate((s) => s.holes))));
+    }
+    whole.push(row("hottest gas", tell("temperature", shown.hottest)), row("densest gas", tell("density", shown.densest)));
+
+    let here = `<p class="plot-reading">Move over the canvas to read what is there, or select a region with the lasso or box.</p>`;
+    if (spot) {
+      const { held } = spot;
+      const rows = [];
+      if (spot.selected) rows.push(row("size", `${tell("length", Math.sqrt(held.area))} across`));
+      rows.push(row("gas", spot.selected ? tell("mass", held.gas) : tell("density", held.gas / held.area)));
+      if (held.gas > 0) rows.push(row("gas temperature", tell("temperature", held.temperature)), row("gas speed", tell("speed", held.speed)));
+      for (const [name, key] of [["stars", "stars"], ["dark matter", "dark"], ["black holes", "holes"]] as const) {
+        if (held[key] > 0) rows.push(row(name, spot.selected || key === "holes" ? tell("mass", held[key]) : tell("density", held[key] / held.area)));
+      }
+      here = rows.join("");
+      if (spot.selected && shown.gravity > 0) {
+        const winning = pull(held, shown.gravity);
+        here += `<p class="plot-reading">${
+          winning > 1.5
+            ? "Gravity is winning here: left alone, this falls in on itself."
+            : winning < 0.67
+              ? "Heat and motion are winning here: left alone, this spreads out."
+              : "Gravity and heat and motion are about level here."
+        }</p>`;
+      }
+    }
+    pages.glance.innerHTML = part("in the whole box", whole) + part(spot ? spot.name : "under the cursor", [here]);
+  };
+
+  const draw = (shown: Shown) => {
+    latest = shown;
+    for (const [name, button] of buttons) button.setAttribute("aria-pressed", String(name === tab));
+    pages.glance.hidden = tab !== "glance";
+    pages.plots.hidden = tab !== "plots";
+    if (tab === "glance") return glance(shown);
+    const past = shown.history;
+    history(stars, rates(past, (i) => past[i].stars), "--gold", shown, "star formation");
+    holes.wrap.hidden = !past.some((s) => s.holes > 0);
+    if (!holes.wrap.hidden) history(holes, rates(past, (i) => past[i].holes), "--coral", shown, "feeding");
+    phase(diagram, shown);
+  };
+  return draw;
 }
 
 export { BINS };

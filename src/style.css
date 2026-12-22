@@ -307,44 +307,11 @@ main {
   overflow: auto;
 }
 
-.colourbar {
-  top: 14px;
-  right: 14px;
-  display: flex;
-  gap: 14px;
-  font-size: 12px;
-}
 
-.colourbar-item {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 
-.colourbar .text-button {
-  height: auto;
-  padding: 0;
-  text-align: left;
-  font-weight: 700;
-}
 
-.colourbar-body {
-  display: flex;
-  gap: 6px;
-  height: 220px;
-}
 
-.colourbar-bar {
-  width: 18px;
-  border: 1px solid var(--ink);
-}
 
-.colourbar-ticks {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  font-size: 11px;
-}
 
 .layers {
   top: 14px;
@@ -666,15 +633,7 @@ main {
     padding: 0 10px;
   }
 
-  .colourbar {
-    top: 8px;
-    right: 8px;
-    gap: 10px;
-  }
 
-  .colourbar-body {
-    height: 120px;
-  }
 
   /* The layers panel becomes a sheet along the bottom of the canvas, two lines a layer. */
   .layers {
@@ -730,13 +689,6 @@ main {
 
   .layers .layer-name:not(:first-of-type) {
     margin-top: 6px;
-  }
-}
-
-/* Short windows, such as a phone on its side: a colourbar that fits. */
-@media (max-height: 480px) {
-  .colourbar-body {
-    height: 110px;
   }
 }
 
@@ -938,11 +890,6 @@ kbd {
   stroke-linejoin: round;
 }
 
-.colourbar-name {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-}
 
 .swatch {
   height: 26px;
@@ -1017,26 +964,81 @@ kbd {
   }
 }
 
-/* The readouts panel: small plots, each under its key. */
+/* The readouts panel: plain numbers at a glance, and a few plots. */
 .readouts {
   top: 14px;
   left: 14px;
-  width: 322px;
+  width: 330px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 11px;
+  gap: 10px;
+  font-size: 12px;
+  overflow-y: auto;
+  max-height: calc(100% - 28px);
 }
 
 .readouts canvas {
+  display: block;
   width: 100%;
-  margin-bottom: 6px;
   border: 1px solid var(--line);
   background: var(--well);
 }
 
-.plot-key {
-  white-space: pre-wrap;
+.glance,
+.plots {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.glance[hidden],
+.plots[hidden],
+.plot[hidden] {
+  display: none;
+}
+
+.plot,
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plot-title {
+  color: var(--mute);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 11px;
+}
+
+.plot-reading {
+  margin: 0;
+  color: var(--mute);
+}
+
+/* One fact: its name, its value, and a trend line where there is one. */
+.fact {
+  display: grid;
+  grid-template-columns: 1fr auto 62px;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.fact b {
+  font-weight: 600;
+  text-align: right;
+}
+
+.spark {
+  width: 60px;
+  height: 16px;
+  align-self: center;
+}
+
+.spark polyline {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.2;
 }
 
 @media (max-width: 900px), (max-height: 480px) {
@@ -1516,6 +1518,73 @@ kbd {
   }
 }
 
+
+/* The colourbars: a strip along the bottom of the canvas, one bar a layer, read left to right. */
 .colourbar {
+  left: 14px;
+  bottom: 14px;
+  display: flex;
+  gap: 18px;
+  padding: 8px 10px;
+  font-size: 11px;
   cursor: pointer;
+}
+
+.colourbar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 240px;
+}
+
+.colourbar-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.colourbar-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.colourbar-name svg {
+  width: 14px;
+  height: 14px;
+}
+
+.colourbar-name .text-button {
+  margin-left: auto;
+  height: 18px;
+  padding: 0 4px;
+  color: var(--mute);
+}
+
+.colourbar-bar {
+  height: 8px;
+  border: 1px solid var(--ink);
+}
+
+.colourbar-ticks {
+  display: flex;
+  justify-content: space-between;
+  color: var(--mute);
+}
+
+@media (max-width: 900px), (max-height: 480px) {
+  .colourbar {
+    left: 8px;
+    bottom: 8px;
+    gap: 10px;
+    padding: 5px 7px;
+  }
+
+  .colourbar-item {
+    width: 150px;
+  }
+
+  .colourbar-name .text-button {
+    display: none;
+  }
 }

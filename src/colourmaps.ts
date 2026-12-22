@@ -35,4 +35,4 @@ export function lut(names: MapName[]): Uint8Array<ArrayBuffer> {
 }
 
 /** The same map as a CSS gradient, lowest value at the bottom. */
-export const cssGradient = (name: MapName) => `linear-gradient(to top, ${STOPS[name].join(", ")})`;
+export const cssGradient = (name: MapName) => `linear-gradient(to right, ${STOPS[name].join(", ")})`;
