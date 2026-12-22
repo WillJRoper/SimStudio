@@ -21,7 +21,7 @@ export const SCALES: Scale[] = [
   { name: "galaxy cluster", width: 5e6, mass: 1e15 },
 ];
 
-export type Kind = "length" | "mass" | "time" | "density" | "temperature" | "speed";
+export type Kind = "length" | "mass" | "time" | "density" | "temperature" | "speed" | "energy";
 
 // Newton's constant in pc (km/s)^2 per solar mass, a pc per km/s in years, and
 // kelvin per (km/s)^2 for gas of mean particle mass 0.6 protons.
@@ -37,6 +37,8 @@ const LADDERS: Record<Kind, [string, number][]> = {
   density: [["M☉/pc²", 1]],
   temperature: [["K", 1]],
   speed: [["km/s", 1]],
+  // A joule in solar masses times (km/s)^2.
+  energy: [["J", 1 / 1.98847e36]],
 };
 
 /** A number in two figures, in powers of ten once it is very large or small. */
@@ -68,6 +70,7 @@ export class Units {
       density: scale.mass / length ** 2,
       // The solver's temperature is pressure over density, a speed squared.
       temperature: KELVIN * speed ** 2,
+      energy: scale.mass * speed ** 2,
     };
   }
 

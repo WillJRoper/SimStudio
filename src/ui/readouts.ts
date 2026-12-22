@@ -1,6 +1,7 @@
 // The readouts panel: plots of what the simulation has been doing, drawn from the tape's moments.
 
 import { PHASE, type Sums } from "../readouts";
+import type { Kind } from "../units";
 
 const BINS = 48;
 const [W, H] = [300, 96];
@@ -25,10 +26,10 @@ function plot(panel: HTMLElement, caption: string, height = H): [CanvasRendering
  * history of totals, each with its time, and the latest spread of gas over
  * density and temperature (`BINS` boxes each way).
  */
-export function readoutsPanel(panel: HTMLElement): (history: (Sums & { time: number })[], spread: Float32Array, tellMass: (value: number) => string) => void {
+export function readoutsPanel(panel: HTMLElement): (history: (Sums & { time: number })[], spread: Float32Array, tell: (kind: Kind, value: number) => string) => void {
   const [energy, energyKey] = plot(panel, "");
   const [mass, massKey] = plot(panel, "");
-  const [diagram] = plot(panel, "gas: temperature ↑ against density →, both from 1e-4 to 1e3", 150);
+  const [diagram, diagramKey] = plot(panel, "", 150);
 
   const lines = (ctx: CanvasRenderingContext2D, key: HTMLElement, history: (Sums & { time: number })[], series: [string, string, (s: Sums) => number][], tell: (value: number) => string) => {
     const style = getComputedStyle(panel);
@@ -51,17 +52,19 @@ export function readoutsPanel(panel: HTMLElement): (history: (Sums & { time: num
       .join("  ");
   };
 
-  return (history, spread, tellMass) => {
+  return (history, spread, tell) => {
+    const ends = (kind: Kind, [low, high]: readonly [number, number]) => `${tell(kind, 10 ** low)} to ${tell(kind, 10 ** high)}`;
+    diagramKey.textContent = `gas: temperature ↑ (${ends("temperature", PHASE.temperature)}) against density → (${ends("density", PHASE.density)})`;
     lines(energy, energyKey, history, [
       ["motion", "--mint", (s) => s.motion],
       ["heat", "--coral", (s) => s.heat],
-    ], (value) => String(Number(value.toPrecision(2))));
+    ], (value) => tell("energy", value));
     lines(mass, massKey, history, [
       ["gas", "--mint", (s) => s.gas],
       ["stars", "--gold", (s) => s.stars],
       ["dark matter", "--mute", (s) => s.dark],
       ["black holes", "--coral", (s) => s.holes],
-    ], tellMass);
+    ], (value) => tell("mass", value));
 
     // The phase diagram: brighter where more gas sits, on a log scale.
     const style = getComputedStyle(panel);

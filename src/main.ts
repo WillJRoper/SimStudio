@@ -125,8 +125,9 @@ const scene = () => SCENES[sceneIndex];
 const scaleNamed = (name?: string) => SCALES.find((each) => each.name === name);
 let ownScale: Scale = (() => {
   try {
-    const kept = JSON.parse(saved("scale") ?? "null");
-    if (kept && kept.width >= 0 && kept.mass >= 0) return kept as Scale;
+    // A link's scale is for this visit; it does not replace the one kept from before.
+    const kept = JSON.parse(linked.get("scale") ?? saved("scale") ?? "null");
+    if (kept && Number.isFinite(kept.width) && Number.isFinite(kept.mass) && kept.width >= 0 && kept.mass >= 0) return { name: String(kept.name), width: kept.width, mass: kept.mass };
   } catch {
     // An unreadable preference is as good as none.
   }
@@ -447,7 +448,7 @@ function toggleVideo() {
 /** A link that opens this scene with these physics settings. Paint is not carried: it would not fit. */
 async function copyLink() {
   const changed = Object.fromEntries(Object.entries(physics).filter(([key, value]) => value !== sceneSettings()[key as keyof Physics]));
-  const link = `${location.origin}${location.pathname}#${new URLSearchParams({ scene: scene().name, physics: JSON.stringify(changed) })}`;
+  const link = `${location.origin}${location.pathname}#${new URLSearchParams({ scene: scene().name, physics: JSON.stringify(changed), ...(scaleLocked() ? {} : { scale: JSON.stringify(scale) }) })}`;
   try {
     await navigator.clipboard.writeText(link);
     note("link copied");
@@ -1114,7 +1115,7 @@ const drawReadouts = readoutsPanel($("readouts"));
 function showReadouts(last = moments.at(-1)) {
   $("readouts").hidden = !readoutsOpen;
   $("toggle-readouts").setAttribute("aria-pressed", String(readoutsOpen));
-  if (readoutsOpen && last) drawReadouts(moments.map((m) => ({ time: m.time, ...m.sums })), phase(last.state, physics.gamma, BINS), (mass) => units.tell("mass", mass));
+  if (readoutsOpen && last) drawReadouts(moments.map((m) => ({ time: m.time, ...m.sums })), phase(last.state, physics.gamma, BINS), (kind, value) => units.tell(kind, value));
 }
 $("toggle-readouts").onclick = () => {
   togglePanel("readouts");

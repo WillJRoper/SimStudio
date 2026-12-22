@@ -28,7 +28,7 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Physics | `physics` opens the panel: switch each process and set its strength |
 | Scene | `scene:` menu, top right |
 | Scale | `scale` says what the box stands for: a planetary system, a star-forming cloud, a galaxy, a galaxy cluster, or a typed width and mass. Lengths, masses, times and temperatures then read in real units; the solver is unchanged. Built-in scenes come with their own scale; a blank canvas takes yours |
-| File | `file` menu: `new` (blank canvas), `open…` and `save` (a `.simstudio` file holding everything), `save picture` (PNG), `record video`, `copy link` (the scene and physics settings, not the paint) |
+| File | `file` menu: `new` (blank canvas), `open…` and `save` (a `.simstudio` file holding everything), `save picture` (PNG), `record video`, `copy link` (the scene, physics settings and scale, not the paint) |
 | What is shown | `layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range; the colourbar and the theme are under `help` |
 | Readouts | `readouts` opens plots of energy and mass over time and of gas temperature against density, drawn from the tape |
 | Help | Hover over any control for a tooltip. A tour of the page runs on the first visit; `help` and `file` bring it back. `help` also lists the keys |
