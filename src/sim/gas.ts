@@ -8,6 +8,7 @@ import { BORN_ROOM, common, Gravity, GRID_MULTIPLE, MAX_PARTICLES, PARTICLE_FLOA
 const WORKGROUP = 8;
 // Places in `Params`, counted in floats; see the shaders.
 const PARAMS_FLOATS = 28;
+const TIME = 1;
 const GAMMA = 2;
 const T_END = 4;
 const GRAVITY = 7;
@@ -82,14 +83,14 @@ export interface Brush {
   a: [number, number];
   b: [number, number];
   radius: number;
-  /** What it does to gas: add, set, erase, or add a cloud centred on `a`. */
-  mode: "add" | "set" | "erase" | "cloud";
-  /** Gas density added at the centre, or set. */
+  /** What it does to gas: add, set, erase, add a cloud centred on `a`, heat, cool, or set off a burst. */
+  mode: "add" | "set" | "erase" | "cloud" | "heat" | "cool" | "burst";
+  /** Gas density added at the centre, or set; for heat, cool and burst, how strongly. */
   density: number;
   /** Pressure over density of painted gas. */
   temperature: number;
 }
-const BRUSH_MODES = ["add", "set", "erase", "cloud"];
+const BRUSH_MODES = ["add", "set", "erase", "cloud", "heat", "cool", "burst"];
 
 /** Everything needed to start a simulation. */
 export interface Start {
@@ -451,8 +452,10 @@ export class GasSim {
    */
   async readParticles(): Promise<Float32Array<ArrayBuffer>> {
     // The tally, not the settings, which only hear of new particles a step late.
+    // Ask for the painted ones before waiting on anything, so particles added meanwhile are not caught up.
+    const asked = this.readBuffer(this.gravity.particles, this.gravity.count * PARTICLE_FLOATS);
     const born = new Uint32Array((await this.readBuffer(this.maxSpeed, 2)).buffer)[1];
-    const painted = await this.readBuffer(this.gravity.particles, this.gravity.count * PARTICLE_FLOATS);
+    const painted = await asked;
     const made = await this.readBuffer(this.gravity.particles, born * PARTICLE_FLOATS, (POOL - born) * PARTICLE_FLOATS * 4);
     const kept = new Float32Array(painted.length + made.length);
     let n = 0;
@@ -469,8 +472,12 @@ export class GasSim {
    * Nothing else may touch the simulation until this resolves.
    */
   async compact() {
+    this.setParticles(await this.readParticles());
+  }
+
+  /** Replace every particle with `kept`, as `readParticles` gives them. */
+  setParticles(kept: Float32Array<ArrayBuffer>) {
     const { device } = this.gpu;
-    const kept = await this.readParticles();
     // All of them become painted particles at the bottom, and the gas starts its own again from the top.
     if (kept.length > 0) device.queue.writeBuffer(this.gravity.particles, 0, kept);
     this.setCount(kept.length / PARTICLE_FLOATS);
@@ -478,6 +485,14 @@ export class GasSim {
     device.queue.writeBuffer(this.params, BORN * 4, new Float32Array([0]));
     device.queue.writeBuffer(this.maxSpeed, 4, new Uint32Array([0]));
     this.writeLimits();
+  }
+
+  /** Go back to a moment: its gas, its particles and its time. */
+  restore(state: Float32Array<ArrayBuffer>, particles: Float32Array<ArrayBuffer>, time: number) {
+    this.writeState(state);
+    this.setParticles(particles);
+    this.gpu.device.queue.writeBuffer(this.params, TIME * 4, new Float32Array([time]));
+    this.time = time;
   }
 
   /** Replace the gas state, leaving the clock and the particles alone. */

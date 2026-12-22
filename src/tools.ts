@@ -86,13 +86,14 @@ export function fillParticles(cells: number[], nx: number, cellsPerUnit: number,
 /**
  * A stamped clump of particles out to `radius`, `density` at its centre, with
  * the random motion or spin that holds it up under gravity of strength `gravity`.
+ * A disc turns anticlockwise unless `clockwise`.
  */
-export function stamp(what: Exclude<Stamp, "gas cloud">, centre: Point, radius: number, density: number, gravity: number): Row[] {
+export function stamp(what: Exclude<Stamp, "gas cloud">, centre: Point, radius: number, density: number, gravity: number, clockwise = false): Row[] {
   const a = radius / 3;
   const whole = density * Math.PI * a * a;
   const count = Math.max(1, Math.min(STAMP_LIMIT, Math.round((KEPT * whole) / PARTICLE_MASS)));
   const spread = Math.sqrt((gravity * whole) / 2);
   return clump(centre[0], centre[1], a, count, spread, what === "disc galaxy" ? 0.9 : 0).map(([x, y, vx, vy]) => [
-    x, y, vx, vy, (KEPT * whole) / count, what === "dark halo" ? 1 : 0,
+    x, y, clockwise ? -vx : vx, clockwise ? -vy : vy, (KEPT * whole) / count, what === "dark halo" ? 1 : 0,
   ]);
 }

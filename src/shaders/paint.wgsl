@@ -4,8 +4,8 @@ struct Brush {
   a: vec2f,         // start of the stroke segment, in box coordinates
   b: vec2f,         // end of it
   radius: f32,
-  mode: f32,        // 0 add gas, 1 set gas, 2 erase, 3 add a cloud centred on a
-  density: f32,     // added at the centre (0, 3) or set (1)
+  mode: f32,        // 0 add gas, 1 set gas, 2 erase, 3 add a cloud centred on a, 4 heat, 5 cool, 6 burst
+  density: f32,     // added at the centre (0, 3) or set (1); strength of 4, 5 and 6
   temperature: f32, // pressure over density of painted gas
 };
 
@@ -58,6 +58,14 @@ fn gas(@builtin(global_invocation_id) id: vec3u) {
       let v = u.yz / rho;
       let painted = brush.density * vec4f(1.0, v, heat + 0.5 * dot(v, v));
       u = mix(u, painted, soft);
+    } else if (brush.mode >= 4.0) {
+      // Heat and cool scale the gas's heat up or down; a burst adds heat in
+      // proportion to the gas there, as an explosion would.
+      let motion = 0.5 * dot(u.yz, u.yz) / rho;
+      var warm = max(u.w - motion, 0.0);
+      if (brush.mode == 6.0) { warm += rho * brush.density * soft; }
+      else { warm *= exp(select(1.0, -1.0, brush.mode == 5.0) * brush.density * soft); }
+      u.w = motion + warm;
     } else {
       // What is left is thin, still, and no warmer than fresh paint. Left hot
       // or moving, a wiped canvas would hold the time step down to a crawl.
