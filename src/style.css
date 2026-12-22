@@ -106,21 +106,39 @@ main {
 
 .tools {
   flex: none;
-  width: 124px;
-  padding: 12px;
+  width: 172px;
+  padding: 0 12px 12px;
   background: var(--panel);
   border-right: 1px solid var(--ink);
   overflow-y: auto;
 }
 
+/* Section heads in the tool column: a name with a rule running out from it. */
+.section {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 8px;
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.section::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--mute);
+  opacity: 0.5;
+}
+
 .tool-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 
 .tool {
-  height: 44px;
+  height: 34px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -134,8 +152,8 @@ main {
 }
 
 .tool svg {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
@@ -148,46 +166,51 @@ main {
   cursor: default;
 }
 
+/* Materials: a list, each with a chip of the colours it is drawn in. */
 .materials {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
   font-size: 12px;
 }
 
-.materials.off {
-  opacity: 0.35;
-}
-
 .swatch {
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--ink);
-  background: var(--well);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  text-align: left;
 }
 
 .swatch[aria-checked="true"] {
-  outline: 2px solid var(--coral);
-  outline-offset: 1px;
+  background: var(--ink);
+  color: var(--panel);
 }
 
-/* The black hole: a dark disc with a bright rim. */
-.swatch.hole {
-  background: radial-gradient(circle closest-side, #000 55%, var(--coral) 60% 80%, var(--well) 85%);
-}
-
-.materials .caption {
-  grid-column: 1 / -1;
-  min-height: 17px;
+.swatch:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .options {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 10px;
   font-size: 12px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--mute);
+  line-height: 1.4;
+}
+
+.options .choice {
+  height: 24px;
+  padding: 0;
+  text-align: left;
 }
 
 .option {
@@ -576,12 +599,21 @@ main {
   /* Material and options follow the tools along the same row. */
   .materials {
     flex: none;
-    width: 132px;
-    margin: 0;
+    flex-direction: row;
+  }
+
+  .section,
+  .hint,
+  .swatch:not([aria-checked="true"]) span {
+    display: none;
   }
 
   .swatch {
-    height: 28px;
+    height: 48px;
+  }
+
+  .options {
+    align-items: center;
   }
 
   .options {
@@ -615,6 +647,9 @@ main {
     padding: 0 16px;
   }
 
+  #undo,
+  #redo,
+  #status-keys,
   #status-xy,
   #status-zoom,
   #status-grid,
@@ -719,4 +754,440 @@ main {
 /* A time step small enough to stall the clock. */
 #status-step.warn {
   color: var(--coral);
+}
+
+/* --- Terminal feel: dim frames, bright text, inverse video for what is on. --- */
+
+:root {
+  --line: color-mix(in srgb, var(--ink) 40%, var(--panel));
+}
+
+body {
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar,
+.status,
+.tools,
+.tabs {
+  border-color: var(--line);
+}
+
+.tool,
+.stage {
+  border-color: var(--line);
+}
+
+/* Selection is inverse video; coral is kept for play. */
+.tool[aria-checked="true"],
+.text-button[aria-pressed="true"],
+.tabs [aria-selected="true"] {
+  background: var(--ink);
+  color: var(--panel);
+  box-shadow: none;
+}
+
+.topbar .text-button,
+.tabs .text-button {
+  padding: 0 1ch;
+}
+
+.topbar .text-button:hover,
+.tabs .text-button:hover,
+.swatch:enabled:hover,
+.tool:enabled:hover {
+  outline: 1px solid var(--ink);
+  outline-offset: -1px;
+}
+
+.links,
+.tabs {
+  gap: 2px 4px;
+}
+
+/* A floating panel is headed like the tool column's sections. */
+.panel[data-title]::before {
+  content: attr(data-title) " ";
+  display: block;
+  grid-column: 1 / -1;
+  margin-bottom: 8px;
+  color: var(--mute);
+  font-size: 12px;
+  background: linear-gradient(var(--line), var(--line)) right center / calc(100% - 10ch) 1px no-repeat;
+}
+
+.physics[data-title]::before {
+  margin-bottom: 0;
+}
+
+/* Sliders: a row of blocks, filled up to the value. */
+.meter {
+  position: relative;
+  height: 14px;
+}
+
+.meter::before {
+  content: "";
+  position: absolute;
+  inset: 2px 0;
+  background: linear-gradient(to right, var(--mint) var(--fill, 0%), var(--line) var(--fill, 0%));
+  mask: repeating-linear-gradient(to right, #000 0 5px, transparent 5px 7px);
+}
+
+.meter input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+
+.meter:focus-within {
+  outline: 2px solid var(--coral);
+  outline-offset: 2px;
+}
+
+/* The status line: segments parted by bars, a prompt for passing remarks. */
+.status span:not(:empty):not(.spacer)::before {
+  content: "│";
+  margin-right: 12px;
+  color: var(--line);
+}
+
+#status-note:not(:empty)::before {
+  content: ">";
+  margin-right: 1ch;
+  color: var(--coral);
+}
+
+#status-note:not(:empty)::after {
+  content: "▌";
+  animation: blink 1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #status-note::after {
+    animation: none;
+  }
+}
+
+kbd {
+  font: inherit;
+  color: var(--ink);
+}
+
+@media (pointer: coarse) {
+  .meter {
+    height: 28px;
+  }
+}
+
+/* The selection outline and the arrow of a push, drawn over the canvas. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.overlay polygon,
+.overlay line {
+  fill: none;
+  stroke: #f6f0e4;
+  stroke-width: 1.5;
+  paint-order: stroke;
+  filter: drop-shadow(0 0 1px #0a0f12) drop-shadow(0 0 1px #0a0f12);
+}
+
+.overlay polygon {
+  stroke-dasharray: 5 4;
+  animation: march 0.6s linear infinite;
+}
+
+@keyframes march {
+  to {
+    stroke-dashoffset: -9;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay polygon {
+    animation: none;
+  }
+}
+
+/* Line drawings of the materials, in the text colour. */
+.glyph {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  vertical-align: -4px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.colourbar-name {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.swatch {
+  height: 26px;
+}
+
+/* The rewind tape: a strip of marks, one per moment kept, the present at its right. */
+.tape {
+  position: relative;
+  flex: none;
+  width: 220px;
+  height: 20px;
+  border: 1px solid var(--line);
+  background: var(--well);
+}
+
+.tape .mark {
+  position: absolute;
+  bottom: 0;
+  width: 7px;
+  height: 100%;
+  margin-left: -3px;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(var(--mute), var(--mute)) center bottom / 1px 45% no-repeat;
+}
+
+.tape .mark.edit {
+  background: linear-gradient(var(--coral), var(--coral)) center bottom / 2px 100% no-repeat;
+}
+
+.tape .mark:hover {
+  background-color: color-mix(in srgb, var(--ink) 25%, transparent);
+}
+
+/* Where the simulation is now. */
+.tape i {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+.word-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (max-width: 900px), (max-height: 480px) {
+  .tape {
+    flex: 1;
+    width: auto;
+    min-width: 40px;
+    height: 28px;
+  }
+}
+
+/* Narrow status bar: no bars between segments, and the tape takes what is left. */
+@media (max-width: 900px), (max-height: 480px) {
+  .status {
+    overflow: hidden;
+  }
+
+  .status span:not(:empty):not(.spacer)::before {
+    content: none;
+  }
+
+  .status .spacer {
+    display: none;
+  }
+}
+
+/* The readouts panel: small plots, each under its key. */
+.readouts {
+  top: 14px;
+  left: 14px;
+  width: 322px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.readouts canvas {
+  width: 100%;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  background: var(--well);
+}
+
+.plot-key {
+  white-space: pre-wrap;
+}
+
+@media (max-width: 900px), (max-height: 480px) {
+  .readouts {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-width: none;
+    max-height: 60%;
+    border-width: 1px 0 0;
+  }
+}
+
+/* Narrow screens: the tape gets a row of its own under the buttons. */
+@media (max-width: 900px), (max-height: 480px) {
+  .status {
+    height: auto;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+
+  .tape {
+    order: 9;
+    flex: none;
+    width: 100%;
+  }
+
+  #undo {
+    display: inline-block;
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 900px), (max-height: 480px) {
+  /* Undo and the tape share the second row. */
+  .status::after {
+    content: "";
+    order: 8;
+    flex-basis: 100%;
+  }
+
+  #undo,
+  #redo {
+    display: inline-block;
+    order: 9;
+    margin-left: 0;
+  }
+
+  .tape {
+    order: 10;
+    flex: 1 1 0;
+    width: auto;
+  }
+}
+
+/* Dropdown menus from the top bar. */
+.menu-list {
+  position: fixed;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 18ch;
+  padding: 4px;
+  border: 1px solid var(--ink);
+  background: var(--panel);
+}
+
+.menu-list .text-button {
+  padding: 0 1ch;
+  text-align: left;
+}
+
+.menu-list .text-button:hover,
+.menu-list .text-button:focus-visible {
+  background: var(--ink);
+  color: var(--panel);
+  outline: none;
+}
+
+.menu-list .rule {
+  margin-top: 5px;
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+  height: 35px;
+}
+
+.text-button[aria-expanded="true"]:not(.menu) {
+  background: var(--ink);
+  color: var(--panel);
+}
+
+.dialog {
+  max-width: min(600px, 92vw);
+}
+
+.dialog p {
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+@media (pointer: coarse) {
+  .menu-list .text-button {
+    height: 44px;
+  }
+}
+
+/* The lesson in hand: its steps as a checklist, the current one spelled out. */
+.lesson {
+  left: 14px;
+  bottom: 14px;
+  width: 340px;
+  font-size: 12px;
+}
+
+.lesson ol {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lesson li {
+  padding: 2px 0 2px 4ch;
+  text-indent: -4ch;
+  color: var(--mute);
+}
+
+.lesson li.now {
+  color: var(--ink);
+}
+
+.lesson p {
+  margin: 0 0 4px;
+  color: var(--coral);
+}
+
+.lesson .text-button {
+  height: 24px;
+  padding: 0;
+  color: var(--mute);
+}
+
+@media (max-width: 900px), (max-height: 480px) {
+  .lesson {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-width: none;
+    max-height: 45%;
+    border-width: 1px 0 0;
+  }
 }

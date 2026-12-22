@@ -19,13 +19,25 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 |---|---|
 | Zoom | scroll wheel, trackpad pinch, two-finger pinch |
 | Pan | space + drag, middle-button drag, two-finger drag |
-| Keys | space plays or pauses, `.` steps, `p` `s` `b` `e` `i` `t` pick pencil, spray, bucket, eraser, eyedropper, stamp |
+| Rewind | the strip beside `undo` is a tape: a mark for each moment kept while playing, sparser the older it is, taller before an edit. Click a mark to go back there. `undo` (ctrl or cmd + z) returns to before the last edit; `redo` (with shift) brings it back |
+| Keys | space plays or pauses, `.` steps, escape drops the selection. Tools: `p` pencil, `s` spray, `b` bucket, `e` eraser, `i` eyedropper, `t` stamp, `l` lasso, `x` box select, `m` move, `v` velocity, `r` spin, `h` heat, `c` cool, `k` explode |
 | Run | `play`, `step` (a short burst) and speed buttons, bottom left. The status bar shows the time and the solver's time step: fast or hot gas shrinks the step and the clock slows |
 | Paint | drag on the canvas with the main button or one finger; `blank canvas` is the scene to start from |
-| Tool, material, options | tool column: tool grid, then swatches (gas, stars, dark matter, black hole), then the tool's settings |
-| Physics | `[ ] physics` opens the panel: switch each process and set its strength |
-| Scene | `scene:` button, top right; `new` clears everything to a blank canvas |
-| What is shown | `view:` steps through presets; `[ ] layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range |
+| Tool, material, options | tool column: material list (gas, stars, dark matter, black hole), then the tool grid, then the chosen tool's hint and settings |
+| Physics | `physics` opens the panel: switch each process and set its strength |
+| Scene | `scene:` menu, top right |
+| File | `file` menu: `new` (blank canvas), `open…` and `save` (a `.simstudio` file holding everything), `save picture` (PNG), `record video`, `copy link` (the scene and physics settings, not the paint) |
+| What is shown | `view:` menu picks a preset, the colourbar and the theme; `layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range |
+| Readouts | `readouts` opens plots of energy and mass over time and of gas temperature against density, drawn from the tape |
+| Help | `help` menu: welcome text and the keys |
+
+## Lessons, kiosk, deploying
+
+The `lessons` menu starts a guided lesson: a scene and a checklist that ticks itself off as each step is done. Lessons are data in `src/lessons.ts`.
+
+Add `?kiosk` to the address for a stand: the file menu is hidden, and after two idle minutes the app returns to a running scene and the welcome.
+
+`npm run build` writes a static site to `dist/` that runs from any folder of any static host. `.github/workflows/pages.yml` publishes it to GitHub Pages on each push to `main`, once Pages is set to deploy from Actions in the repository settings.
 
 ## Tools
 
@@ -34,15 +46,21 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | spray | builds up gas, or scatters particles, under the brush |
 | pencil | draws a thin line of gas, or places single particles |
 | bucket | fills the region of similar gas density around the click |
-| eraser | thins the gas and removes particles under the brush |
+| eraser | clears the gas and removes particles under the brush; `removes` narrows it to one or the other |
 | eyedropper | takes the gas density and temperature under the click as the paint |
-| stamp | drops a gas cloud, star cluster, disc galaxy or dark halo; drag to size it |
+| stamp | drops a gas cloud, star cluster, disc galaxy or dark halo; click for the set size, drag for another |
+| lasso, box select | select a region; a click lets it go, as does escape |
+| move | carries the selection elsewhere, leaving thin gas behind |
+| velocity | sends the selection the way of the drag, faster the longer it is |
+| spin | sets the selection turning; drag right for clockwise |
+| heat, cool | warm or chill the gas under the brush while held |
+| explode | a click sets off a blast in the gas |
 
-With the black hole swatch, a click places one black hole of the chosen mass. The other tools in the grid are not built yet.
+Move, velocity and spin act on a disc under the pointer when nothing is selected. The material list above the tools is greyed out for tools that do not paint with it. With the black hole material, a click places one black hole of the chosen mass.
 
 ## Physics
 
-`[ ] physics` opens a panel with one tab per process; a dot marks those switched on. Each has a switch and sliders, and a value can be typed in place of dragging. Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` starts with cooling, star formation and feedback on.
+`physics` opens a panel with one tab per process; a dot marks those switched on. Each has a switch and sliders, and a value can be typed in place of dragging. Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` starts with cooling, star formation and feedback on.
 
 | Tab | Does |
 |---|---|

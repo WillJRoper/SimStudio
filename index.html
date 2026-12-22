@@ -12,28 +12,40 @@
       <span class="spacer"></span>
       <button id="menu" class="text-button menu" title="Show or hide the menu" aria-expanded="false" aria-controls="links">menu</button>
       <nav id="links" class="links">
-        <button id="new" class="text-button" aria-label="Clear everything and start a blank canvas">new</button>
-        <button id="scene" class="text-button" aria-label="Change scene and restart"></button>
-        <button id="preset" class="text-button" aria-label="Change what is shown"></button>
-        <button id="toggle-physics" class="text-button" title="Switch physical processes on and off and set their strengths"></button>
-        <button id="toggle-layers" class="text-button" title="Choose what is drawn, in which colours and over what range"></button>
-        <button id="toggle-colourbar" class="text-button" title="Show or hide the colourbars"></button>
-        <button id="theme" class="text-button" aria-label="Switch between dark and light theme"></button>
+        <button id="file" class="text-button" title="New, open, save, capture and share">file</button>
+        <button id="scene" class="text-button" title="Choose a scene and restart"></button>
+        <button id="preset" class="text-button" title="Choose what is shown"></button>
+        <button id="toggle-physics" class="text-button" title="Switch physical processes on and off and set their strengths">physics</button>
+        <button id="toggle-layers" class="text-button" title="Choose what is drawn, in which colours and over what range">layers</button>
+        <button id="toggle-readouts" class="text-button" title="Plots of energy, mass and the state of the gas over time">readouts</button>
+        <button id="lessons" class="text-button" title="Guided lessons">lessons</button>
+        <button id="help" class="text-button" title="Welcome and keys">help</button>
       </nav>
     </header>
 
     <main>
       <aside class="tools">
-        <div id="tool-grid" class="tool-grid" role="radiogroup" aria-label="Tools"></div>
+        <h2 class="section">material</h2>
         <div id="materials" class="materials" role="radiogroup" aria-label="Material to paint with"></div>
-        <div id="options" class="options"></div>
+        <h2 class="section">tools</h2>
+        <div id="tool-grid" class="tool-grid" role="radiogroup" aria-label="Tools"></div>
+        <h2 id="tool-name" class="section"></h2>
+        <div id="options" class="options">
+          <p id="tool-hint" class="hint"></p>
+        </div>
       </aside>
 
       <div class="stage">
         <canvas id="canvas"></canvas>
         <div id="brush" class="brush" hidden></div>
-        <div id="layers" class="panel layers" hidden></div>
-        <div id="physics" class="panel physics" hidden></div>
+        <svg id="overlay" class="overlay" aria-hidden="true">
+          <polygon id="selection" hidden />
+          <line id="arrow" hidden />
+        </svg>
+        <div id="layers" class="panel layers" data-title="layers" hidden></div>
+        <div id="physics" class="panel physics" data-title="physics" hidden></div>
+        <div id="readouts" class="panel readouts" data-title="readouts" hidden></div>
+        <div id="lesson" class="panel lesson" data-title="lesson" hidden></div>
         <div id="colourbar" class="panel colourbar"></div>
         <div id="message" class="panel message" hidden></div>
       </div>
@@ -45,10 +57,14 @@
       <button id="speed" class="word-button" aria-label="Change playback speed"></button>
       <span id="status-time" class="ink"></span>
       <span id="status-step" title="The solver's time step. Fast or hot gas shrinks it and the clock slows."></span>
+      <button id="undo" class="word-button" title="Undo the last edit (ctrl or cmd + z)">undo</button>
+      <button id="redo" class="word-button" title="Redo the edit just undone (ctrl or cmd + shift + z)">redo</button>
+      <div id="tape" class="tape" title="Rewind tape: click a mark to go back to that moment"></div>
       <span id="status-note" class="ink" role="status"></span>
       <span id="status-xy"></span>
       <span id="status-zoom"></span>
       <span class="spacer"></span>
+      <span id="status-keys"><kbd>space</kbd> play  <kbd>.</kbd> step  <kbd>space</kbd>+drag pan</span>
       <span id="status-grid"></span>
       <span id="status-fps"></span>
     </footer>

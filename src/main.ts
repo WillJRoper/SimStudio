@@ -8,12 +8,20 @@ import { initGpu, type Gpu } from "./gpu";
 import { COMPONENTS, defaultRange, PRESETS, startingLayers, type Component } from "./layers";
 import { FieldRenderer } from "./render";
 import { runChecks } from "./sim/check";
-import { GasSim, PLAIN, type Physics } from "./sim/gas";
+import { GasSim, PLAIN, type Physics, type Start } from "./sim/gas";
+import { read, refit, write, type Saved } from "./file";
 import { MAX_PARTICLES, PARTICLE_FLOATS } from "./sim/gravity";
 import { sample, SCENES } from "./sim/scenes";
+import { disc, kick, middle, move } from "./edit";
+import { spare, type Moment } from "./history";
+import { LESSONS, reached, type Lesson } from "./lessons";
+import { phase, sums } from "./readouts";
 import { fillGas, fillParticles, flood, MATERIALS, PARTICLE_MASS, scatter, stamp, STAMPS, type Material, type Stamp } from "./tools";
 import { $, save, saved } from "./ui/dom";
+import { glyph } from "./ui/glyphs";
+import { menu } from "./ui/menu";
 import { layersPanel } from "./ui/layers";
+import { BINS, readoutsPanel } from "./ui/readouts";
 import { physicsPanel } from "./ui/physics";
 import { logSlider, short } from "./ui/slider";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
@@ -38,14 +46,13 @@ let theme = (saved("theme") ?? (matchMedia("(prefers-color-scheme: light)").matc
 
 function applyTheme() {
   document.documentElement.dataset.theme = theme;
-  $("theme").textContent = `theme:${theme}`;
 }
 
-$("theme").onclick = () => {
+function toggleTheme() {
   theme = theme === "dark" ? "light" : "dark";
   save("theme", theme);
   applyTheme();
-};
+}
 applyTheme();
 
 // --- Logo ------------------------------------------------------------------
@@ -58,10 +65,11 @@ $("logo").innerHTML = logoSvg
 
 // --- Tools -----------------------------------------------------------------
 
-/** Tools that work so far; the rest arrive with the editing stage. */
-const WORKING = ["Pencil", "Spray", "Bucket", "Eraser", "Eyedropper", "Stamp"];
 /** The key that picks each tool. */
-const KEYS: Record<string, string> = { Pencil: "p", Spray: "s", Bucket: "b", Eraser: "e", Eyedropper: "i", Stamp: "t" };
+const KEYS: Record<string, string> = {
+  Pencil: "p", Spray: "s", Bucket: "b", Eraser: "e", Eyedropper: "i", Stamp: "t", Lasso: "l", "Box select": "x",
+  Move: "m", Velocity: "v", Spin: "r", Heat: "h", Cool: "c", Explode: "k",
+};
 let activeTool = icons.findIndex((icon) => icon.name === "Spray");
 const tool = () => icons[activeTool].name;
 const toolGrid = $("tool-grid");
@@ -70,9 +78,8 @@ icons.forEach((icon, i) => {
   const button = document.createElement("button");
   button.className = "tool";
   button.setAttribute("role", "radio");
-  button.disabled = !WORKING.includes(icon.name);
   const key = KEYS[icon.name];
-  button.title = `${icon.name}${key ? ` (${key})` : ""}: ${icon.does}${button.disabled ? " (not built yet)" : ""}`;
+  button.title = `${icon.name}${key ? ` (${key})` : ""}: ${icon.does}`;
   button.setAttribute("aria-label", button.title);
   button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon.path}"/></svg>`;
   button.onclick = () => {
@@ -87,7 +94,9 @@ icons.forEach((icon, i) => {
 // A phone has no room to spare, so there the colourbar starts hidden.
 let showColourbar = (saved("colourbar") ?? (PHONE ? "off" : "on")) !== "off";
 let showLayers = false;
-let sceneIndex = Math.max(0, SCENES.findIndex((s) => s.name === saved("scene")));
+// A shared link names its scene after the #; otherwise the last scene used comes back.
+const linked = new URLSearchParams(location.hash.slice(1));
+let sceneIndex = Math.max(0, SCENES.findIndex((s) => s.name === (linked.get("scene") ?? saved("scene"))));
 /** Index into PRESETS, or -1 once the layers have been changed by hand. */
 let presetIndex = 0;
 const layers = startingLayers();
@@ -146,18 +155,68 @@ function showLayerState() {
         <div class="colourbar-bar" style="background:${cssGradient(map)}"></div>
         <div class="colourbar-ticks">${ticks.join("")}</div>
       </div>
-      <div>${component}<br>${property}</div>
+      <div class="colourbar-name">${glyph(component)}<span>${component}<br>${property}</span></div>
     </div>`;
   });
   $("colourbar").innerHTML = bars.join("");
   $("colourbar").hidden = !showColourbar || bars.length === 0;
-  $("toggle-colourbar").textContent = `${showColourbar ? "[x]" : "[ ]"} colourbar`;
   showPainting();
   $("layers").hidden = !showLayers;
-  $("toggle-layers").textContent = `${showLayers ? "[x]" : "[ ]"} layers`;
+  $("toggle-layers").setAttribute("aria-pressed", String(showLayers));
+}
+
+/** The physics a scene starts with. */
+const sceneSettings = (): Physics => ({
+  ...PLAIN,
+  starMass: PARTICLE_MASS,
+  gamma: scene().gamma,
+  gravity: !!scene().gravity,
+  strength: scene().gravity ?? 1,
+  ...scene().physics,
+});
+
+/** Physics settings carried in by a shared link, used once for the first scene loaded. */
+let shared: Partial<Physics> = {};
+try {
+  shared = JSON.parse(linked.get("physics") ?? "{}");
+} catch {
+  // A mangled link just opens the scene as it comes.
+}
+
+/** Start the simulation from a gas state and particles, with these physics settings. */
+function begin(start: Start, settings: Physics) {
+  sim!.setState(start);
+  physics = settings;
+  sim!.setPhysics(physics);
+
+  present.clear();
+  present.add("gas");
+  const count = sim!.gravity.count;
+  let mass = 0;
+  let motion = 0;
+  for (let k = 0; k < start.particles!.length; k += PARTICLE_FLOATS) {
+    const p = start.particles!;
+    mass += p[k + 4];
+    motion += p[k + 4] * (p[k + 2] ** 2 + p[k + 3] ** 2);
+    present.add(p[k + 5] === 1 ? "dark matter" : "stars");
+  }
+  // A tenth of one typical particle per grid cell.
+  faint = 0.1 * (count ? mass / count : PARTICLE_MASS) * sim!.cellsPerUnit ** 2;
+  // Twice as fast as the particles start out, or as their own gravity can make them.
+  fast = count ? 2 * Math.sqrt(motion / mass + (settings.gravity ? settings.strength : 0) * mass) || 2 : 2;
+  showCount();
+  sim!.limit = particleLimit;
+  limitKept = false;
+  moved = false;
+  stroke = null;
+  view = fit(canvas.clientWidth, canvas.clientHeight, box);
 }
 
 function loadScene() {
+  selection = null;
+  moments = [];
+  undone = [];
+  opened = false;
   $("scene").textContent = `scene:${scene().name}`;
   if (gpu) {
     // A scene is built for the canvas as it is now: the box takes its shape.
@@ -168,32 +227,8 @@ function loadScene() {
       renderer!.setSim(sim);
     }
     box = { ...grid.box, open: scene().open };
-    const start = sample(scene(), grid.nx, grid.ny, grid.cells);
-    sim.setState(start);
-    physics = { ...PLAIN, starMass: PARTICLE_MASS, gamma: scene().gamma, gravity: !!scene().gravity, strength: scene().gravity ?? 1, ...scene().physics };
-    sim.setPhysics(physics);
-
-    present.clear();
-    present.add("gas");
-    const count = sim.gravity.count;
-    let mass = 0;
-    let motion = 0;
-    for (let k = 0; k < start.particles!.length; k += PARTICLE_FLOATS) {
-      const p = start.particles!;
-      mass += p[k + 4];
-      motion += p[k + 4] * (p[k + 2] ** 2 + p[k + 3] ** 2);
-      present.add(p[k + 5] === 1 ? "dark matter" : "stars");
-    }
-    // A tenth of one typical particle per grid cell.
-    faint = 0.1 * (count ? mass / count : PARTICLE_MASS) * grid.cells ** 2;
-    // Twice as fast as the particles start out, or as their own gravity can make them.
-    fast = count ? 2 * Math.sqrt(motion / mass + (scene().gravity ?? 0) * mass) || 2 : 2;
-    showCount();
-    sim.limit = particleLimit;
-    limitKept = false;
-    moved = false;
-    stroke = null;
-    view = fit(canvas.clientWidth, canvas.clientHeight, box);
+    begin(sample(scene(), grid.nx, grid.ny, grid.cells), { ...sceneSettings(), ...shared });
+    shared = {};
   }
   // Show all a scene has to offer when it has more than gas.
   applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
@@ -202,13 +237,14 @@ function loadScene() {
 }
 
 // Step to the next preset that shows something in this scene.
-$("preset").onclick = () => {
-  let next = presetIndex;
-  do {
-    next = (next + 1) % PRESETS.length;
-  } while (!COMPONENTS.some((c) => PRESETS[next].show[c] && present.has(c)));
-  applyPreset(next);
-};
+// The view menu: the one-click views this scene can show, then the colourbar and the theme.
+menu($("preset"), () => [
+  ...PRESETS.map((preset, i) => ({ label: preset.name, checked: i === presetIndex, run: () => applyPreset(i) })).filter((_, i) =>
+    COMPONENTS.some((c) => PRESETS[i].show[c] && present.has(c)),
+  ),
+  { label: "colourbar", checked: showColourbar, rule: true, run: toggleColourbar },
+  { label: `${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
+]);
 
 // On a phone the top bar's links sit behind the menu button.
 $("menu").onclick = () => {
@@ -225,6 +261,8 @@ addEventListener("pointerdown", (e) => {
 $("toggle-layers").onclick = () => {
   showLayers = !showLayers;
   showPhysics &&= !showLayers;
+  readoutsOpen &&= !showLayers;
+  showReadouts();
   showLayerState();
   showPhysicsState();
 };
@@ -232,15 +270,17 @@ $("toggle-layers").onclick = () => {
 $("toggle-physics").onclick = () => {
   showPhysics = !showPhysics;
   showLayers &&= !showPhysics;
+  readoutsOpen &&= !showPhysics;
+  showReadouts();
   showLayerState();
   showPhysicsState();
 };
 
-$("toggle-colourbar").onclick = () => {
+function toggleColourbar() {
   showColourbar = !showColourbar;
   save("colourbar", showColourbar ? "on" : "off");
   showLayerState();
-};
+}
 
 // Clicking a colourbar's map name steps that layer to the next colour map.
 $("colourbar").onclick = (e) => {
@@ -252,20 +292,170 @@ $("colourbar").onclick = (e) => {
 };
 
 // ponytail: cycling through scenes stands in for the preset gallery.
-$("scene").onclick = () => {
-  sceneIndex = (sceneIndex + 1) % SCENES.length;
+function pickScene(index: number) {
+  sceneIndex = index;
   save("scene", scene().name);
   loadScene();
-};
+}
+menu($("scene"), () => SCENES.map((each, i) => ({ label: each.name, checked: i === sceneIndex && !opened, run: () => pickScene(i) })));
 
 // A clean sheet: the blank canvas, paused.
-$("new").onclick = () => {
-  sceneIndex = SCENES.findIndex((s) => s.name === "blank canvas");
-  save("scene", scene().name);
+function newCanvas() {
   playing = false;
   applyPlayback();
-  loadScene();
-};
+  pickScene(SCENES.findIndex((s) => s.name === "blank canvas"));
+}
+
+// --- File --------------------------------------------------------------------
+
+/** Set while a simulation opened from a file is on the canvas, in place of a scene. */
+let opened = false;
+
+/** Hand the user a file to keep. */
+function download(blob: Blob, name: string) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+async function saveFile() {
+  if (!sim || busy) return;
+  busy = true;
+  try {
+    const [state, particles] = [await sim.readState(), (await sim.readParticles()).slice()];
+    const saved: Saved = { simstudio: 1, nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open, time: sim.time, physics, state, particles };
+    download(new Blob([write(saved)], { type: "application/json" }), "simulation.simstudio");
+    note("saved");
+  } finally {
+    busy = false;
+  }
+}
+
+function openFile() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".simstudio,application/json";
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file || !sim) return;
+    try {
+      const saved = refit(read(await file.text()), sim.nx, sim.ny, sim.cellsPerUnit);
+      playing = false;
+      applyPlayback();
+      selection = null;
+      moments = [];
+      opened = true;
+      $("scene").textContent = `scene:${file.name.replace(/\.simstudio$/, "")}`;
+      box = { ...box, open: saved.open };
+      begin({ state: saved.state, particles: saved.particles, gamma: saved.physics.gamma, gravity: saved.physics.strength, open: saved.open }, saved.physics);
+      sim.restore(saved.state, saved.particles, saved.time);
+      applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
+      showPhysicsState();
+      showTime();
+    } catch (error) {
+      note(`could not open: ${(error as Error).message}`);
+    }
+  };
+  input.click();
+}
+
+/** Set by the file menu; the frame loop saves the picture straight after drawing, while the canvas still holds it. */
+let wantPicture = false;
+let recorder: MediaRecorder | null = null;
+
+function toggleVideo() {
+  if (recorder) return recorder.stop();
+  const pieces: Blob[] = [];
+  recorder = new MediaRecorder(canvas.captureStream(30));
+  recorder.ondataavailable = (e) => pieces.push(e.data);
+  recorder.onstop = () => {
+    const type = recorder!.mimeType;
+    download(new Blob(pieces, { type }), `simulation.${type.includes("mp4") ? "mp4" : "webm"}`);
+    recorder = null;
+    note("video saved");
+  };
+  recorder.start();
+  note("recording: file > stop recording to finish");
+}
+
+/** A link that opens this scene with these physics settings. Paint is not carried: it would not fit. */
+async function copyLink() {
+  const changed = Object.fromEntries(Object.entries(physics).filter(([key, value]) => value !== sceneSettings()[key as keyof Physics]));
+  const link = `${location.origin}${location.pathname}#${new URLSearchParams({ scene: scene().name, physics: JSON.stringify(changed) })}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    note("link copied");
+  } catch {
+    location.hash = link.split("#")[1];
+    note("link is in the address bar");
+  }
+}
+
+menu($("file"), () => [
+  { label: "new", run: newCanvas },
+  { label: "open…", run: openFile },
+  { label: "save", run: () => void saveFile() },
+  { label: "save picture", rule: true, run: () => (wantPicture = true) },
+  { label: recorder ? "stop recording" : "record video", run: toggleVideo },
+  { label: "copy link", rule: true, run: () => void copyLink() },
+]);
+
+const WELCOME = `SimStudio is paint for simulations of the cosmos.
+
+Pick a material and a tool on the left and paint gas, stars, dark matter and black holes. Press play and gravity and gas dynamics take over, worked out with the methods astrophysicists use.
+
+scene has worked examples. physics switches processes on and off. The strip at the bottom is a tape: click it to go back.`;
+const KEY_HELP = `space  play or pause        .  step
+space + drag  pan           wheel or pinch  zoom
+ctrl or cmd + z  undo       escape  drop the selection
+
+p pencil   s spray   b bucket   e eraser   i eyedropper   t stamp
+l lasso    x box     m move     v velocity r spin
+h heat     c cool    k explode`;
+// --- Lessons -----------------------------------------------------------------
+
+let lesson: Lesson | null = null;
+/** Steps of the lesson done so far. */
+let lessonStep = 0;
+/** What has been done on the canvas since the lesson began. */
+const acts = new Set<string>();
+
+function startLesson(chosen: Lesson | null) {
+  lesson = chosen;
+  lessonStep = 0;
+  acts.clear();
+  if (chosen) {
+    playing = false;
+    applyPlayback();
+    pickScene(SCENES.findIndex((each) => each.name === chosen.scene));
+  }
+  showLesson();
+}
+
+/** Bring the lesson panel up to date, moving on when the step in hand is done. */
+function showLesson() {
+  const panel = $("lesson");
+  panel.hidden = !lesson;
+  if (!lesson || !sim) return;
+  const before = lessonStep;
+  lessonStep = reached(lesson, { time: sim.time, physics, history: moments.map((m) => m.sums), acts }, lessonStep);
+  if (lessonStep === before && panel.childElementCount) return;
+  const finished = lessonStep === lesson.steps.length;
+  panel.innerHTML = `<b></b><ol>${lesson.steps.map((_, i) => `<li class="${i < lessonStep ? "done" : i === lessonStep ? "now" : ""}"></li>`).join("")}</ol><p></p><button class="text-button">leave lesson</button>`;
+  panel.querySelector("b")!.textContent = lesson.name;
+  panel.querySelectorAll("li").forEach((item, i) => (item.textContent = `${i < lessonStep ? "[x]" : "[ ]"} ${i === lessonStep ? lesson!.steps[i].say : `step ${i + 1}`}`));
+  panel.querySelector("p")!.textContent = finished ? "Done. The canvas is yours: change anything and see what happens." : "";
+  panel.querySelector("button")!.onclick = () => startLesson(null);
+}
+
+menu($("lessons"), () => LESSONS.map((each) => ({ label: each.name, checked: each === lesson, run: () => startLesson(each) })));
+
+menu($("help"), () => [
+  { label: "welcome", run: () => void ask(WELCOME, "begin", "") },
+  { label: "keys", run: () => void ask(KEY_HELP, "close", "") },
+]);
 
 // --- Playback --------------------------------------------------------------
 
@@ -293,6 +483,8 @@ function showTime() {
   $("status-step").textContent = sim?.dt ? `Δt = ${sim.dt.toExponential(1)}` : "";
   // Far below a quiet scene's step, something is very fast or very hot.
   $("status-step").classList.toggle("warn", (sim?.dt ?? 1) < SMALL_STEP);
+  showTape();
+  showLesson();
 }
 
 $("play").onclick = () => {
@@ -358,12 +550,20 @@ let spaceHeld = false;
 let spacePanned = false;
 addEventListener("keydown", (e) => {
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
+  if (!typing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    if (e.shiftKey) redo();
+    else void undo();
+  }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === "Space" && !(e.target instanceof HTMLButtonElement)) {
     if (!spaceHeld) spacePanned = false;
     spaceHeld = true;
     canvas.classList.add("grab");
     e.preventDefault();
+  } else if (e.key === "Escape") {
+    selection = null;
+    showPainting();
   } else if (e.key === ".") {
     $("step").click();
   } else if (!e.repeat) {
@@ -439,7 +639,7 @@ type Point = [number, number];
 const SWATCHES = [...MATERIALS, "black hole"] as const;
 let material: (typeof SWATCHES)[number] = "gas";
 // The starting temperature is cool enough that painted gas neither bursts apart nor drops straight in.
-const options = { size: 8, density: 3, temperature: 0.05, mass: 0.02, stamp: "disc galaxy" as Stamp };
+const options = { size: 8, density: 3, temperature: 0.05, mass: 0.02, push: 1, power: 1, stamp: "disc galaxy" as Stamp };
 // Gas and particles are worth painting at very different densities, so each
 // material remembers its own and `options.density` follows the one in hand.
 const densities: Record<Material, number> = { gas: 3, stars: 100, "dark matter": 100 };
@@ -448,7 +648,9 @@ const painted = (): Material => (tool() === "Stamp" ? STAMP_MATERIAL[options.sta
 const placingHole = () => material === "black hole" && ["Pencil", "Spray", "Bucket"].includes(tool());
 
 /** A press on the canvas in progress, for the tools that work by dragging. */
-let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null } | null = null;
+let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null; path: Point[] } | null = null;
+/** The selected region's outline, in world coordinates that do not wrap; null when nothing is selected. */
+let selection: Point[] | null = null;
 /** Where the pointer is over the canvas, in CSS pixels. */
 let hover: Point | null = null;
 /** Set while the simulation is being read back, when nothing may step or paint it. */
@@ -460,11 +662,18 @@ const gasPainted = () => painted() === "gas";
 
 // Sliders run on a log scale between their ends.
 const SLIDERS = [
-  { key: "size", label: "size", min: 1, max: 64, tools: ["Spray", "Eraser"] },
+  { key: "size", label: "size", min: 1, max: 64, tools: ["Spray", "Eraser", "Stamp", "Move", "Velocity", "Spin", "Heat", "Cool", "Explode"] },
   { key: "density", label: "density", min: 0.01, max: 300, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "temperature", label: "temperature", min: 0.01, max: 10, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "mass", label: "mass", min: 0.001, max: 1, tools: ["Pencil", "Spray", "Bucket"] },
+  { key: "push", label: "push", min: 0.1, max: 10, tools: ["Velocity", "Spin"] },
+  { key: "power", label: "power", min: 0.1, max: 10, tools: ["Heat", "Cool", "Explode"] },
 ] as const;
+
+/** What the eraser takes away. */
+const REMOVES = ["everything", "gas", "particles"] as const;
+const TURNS = ["anticlockwise", "clockwise"] as const;
+const choices = { removes: "everything" as (typeof REMOVES)[number], turns: "anticlockwise" as (typeof TURNS)[number] };
 
 const optionRows: { show(): void }[] = [];
 {
@@ -473,22 +682,19 @@ const optionRows: { show(): void }[] = [];
     const swatch = document.createElement("button");
     swatch.className = name === "black hole" ? "swatch hole" : "swatch";
     swatch.setAttribute("role", "radio");
-    swatch.title = name;
-    swatch.setAttribute("aria-label", name);
+    swatch.title = `Paint with ${name}`;
+    swatch.innerHTML = `${glyph(name)}<span>${name}</span>`;
     swatch.onclick = () => {
       material = name;
       showPainting();
     };
     swatches.append(swatch);
   }
-  const caption = document.createElement("span");
-  caption.className = "caption";
-  swatches.append(caption);
 
   const panel = $("options");
   const stampRow = document.createElement("label");
   stampRow.className = "option";
-  stampRow.innerHTML = "<span>stamp</span>";
+  stampRow.innerHTML = "<span>kind</span>";
   const stampSelect = document.createElement("select");
   for (const name of STAMPS) stampSelect.add(new Option(name));
   stampSelect.onchange = () => {
@@ -524,11 +730,70 @@ const optionRows: { show(): void }[] = [];
         // mass and no temperature, so those settings are only for gas.
         if (slider.key === "mass") shown &&= placingHole();
         else if (placingHole()) shown = false;
+        // With a selection, the tools that act on a region act on it, not on a disc.
+        else if (slider.key === "size" && REGION_TOOLS.includes(tool())) shown &&= !selection;
         else if (slider.key === "temperature" || (slider.key === "density" && tool() === "Pencil")) shown &&= gasPainted();
         row.hidden = !shown;
         show();
       },
     });
+  }
+
+  // Settings with a few named values: a button that steps through them.
+  const choice = <K extends keyof typeof choices>(key: K, all: readonly (typeof choices)[K][], shown: () => boolean) => {
+    const button = document.createElement("button");
+    button.className = "text-button choice";
+    button.onclick = () => {
+      choices[key] = all[(all.indexOf(choices[key]) + 1) % all.length];
+      showPainting();
+    };
+    panel.append(button);
+    optionRows.push({
+      show() {
+        button.hidden = !shown();
+        button.textContent = `${key}:${choices[key]}`;
+      },
+    });
+  };
+  choice("removes", REMOVES, () => tool() === "Eraser");
+  choice("turns", TURNS, () => tool() === "Stamp" && options.stamp === "disc galaxy");
+}
+
+/** One line on what the tool in hand does with the material in hand. */
+function hint(): string {
+  const what = placingHole() ? "a black hole" : material;
+  const where = selection ? "the selection" : "what is under the ring";
+  switch (tool()) {
+    case "Pencil":
+      return placingHole() ? "click to place a black hole" : material === "gas" ? "draw a thin line of gas" : `draw a line of single ${material} particles`;
+    case "Spray":
+      return placingHole() ? "click to place a black hole" : `hold to build up ${what} under the ring`;
+    case "Bucket":
+      return placingHole() ? "click to place a black hole" : `click to fill a region of like gas with ${what}`;
+    case "Eraser":
+      return `rub out ${choices.removes} under the ring`;
+    case "Eyedropper":
+      return "click gas to paint with its density and temperature";
+    case "Stamp":
+      return "click to drop one, or drag to set its size";
+    case "Lasso":
+      return "draw round a region to select it; click to let go";
+    case "Box select":
+      return "drag out a box to select it; click to let go";
+    case "Move":
+      return `drag to carry ${where} somewhere else`;
+    case "Velocity":
+      return `drag to send ${where} that way: longer is faster`;
+    case "Spin":
+      return `drag sideways to set ${where} turning`;
+    case "Heat":
+      return "hold to warm the gas under the ring";
+    case "Cool":
+      return "hold to chill the gas under the ring";
+    case "Explode":
+      return "click to set off a blast in the gas";
+    default:
+      return "";
   }
 }
 
@@ -538,15 +803,15 @@ function showPainting() {
   [...toolGrid.children].forEach((b, i) => b.setAttribute("aria-checked", String(i === activeTool)));
   const usesMaterial = ["Pencil", "Spray", "Bucket"].includes(tool());
   const swatches = $("materials");
-  swatches.classList.toggle("off", !usesMaterial);
-  [...swatches.querySelectorAll<HTMLElement>(".swatch")].forEach((swatch, i) => {
-    swatch.setAttribute("aria-checked", String(SWATCHES[i] === material));
-    // A material's swatch is the colour map it is drawn with.
-    if (MATERIALS[i]) swatch.style.background = cssGradient(layers[MATERIALS[i]].map);
+  [...swatches.querySelectorAll<HTMLButtonElement>(".swatch")].forEach((swatch, i) => {
+    // Tools that do not paint a material show which one they would, greyed out.
+    swatch.disabled = !usesMaterial;
+    swatch.setAttribute("aria-checked", String(SWATCHES[i] === (tool() === "Stamp" ? STAMP_MATERIAL[options.stamp] : material)));
   });
-  swatches.querySelector(".caption")!.textContent = usesMaterial ? material : "";
+  $("tool-name").textContent = tool().toLowerCase();
+  $("tool-hint").textContent = hint();
   optionRows.forEach((row) => row.show());
-  canvas.classList.toggle("paint", WORKING.includes(tool()));
+  canvas.classList.add("paint");
 }
 
 let noteTimer = 0;
@@ -568,7 +833,9 @@ function ask(text: string, yes: string, no: string): Promise<boolean> {
   $("ask-text").textContent = text;
   $("ask-yes").textContent = yes;
   $("ask-no").textContent = no;
+  $("ask-no").hidden = !no;
   dialog.returnValue = "no";
+  if (dialog.open) dialog.close();
   dialog.showModal();
   return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue === "yes"), { once: true }));
 }
@@ -665,13 +932,140 @@ async function pick(at: Point) {
   }
 }
 
+// --- Rewind ----------------------------------------------------------------
+
+/** Moments the tape holds at most; each is a whole copy of the simulation. */
+const KEEP = PHONE ? 24 : 48;
+/** Seconds between moments kept while playing. */
+const KEEP_EVERY = 1;
+let moments: Moment[] = [];
+let lastKept = 0;
+
+/** Edits undone and not yet redone: the moment before each, and the moment it was undone from. */
+let undone: { before: Moment; after: Moment }[] = [];
+
+/** Copy the simulation as it is now. Nothing may step or paint it meanwhile. */
+async function capture(edit: boolean): Promise<Moment> {
+  const time = sim!.time;
+  // Both reads are asked for at once, before anything painted next can slip in between them.
+  const [state, read] = await Promise.all([sim!.readState(), sim!.readParticles()]);
+  const particles = read.slice();
+  return { time, state, particles, edit, sums: sums(state, particles, cell() ** 2) };
+}
+
+/** Keep the simulation as it is now on the tape. `edit` marks it as the moment before an edit. */
+async function remember(edit = false) {
+  if (!sim || busy) return;
+  busy = true;
+  try {
+    const moment = await capture(edit);
+    // Carrying on from an earlier moment starts a new timeline: what came after it is forgotten.
+    moments = moments.filter((each) => each.time <= moment.time);
+    moments.push(moment);
+    if (moments.length > KEEP) moments.splice(spare(moments.map((m) => m.time), moment.time), 1);
+    if (edit) undone = [];
+    lastKept = performance.now();
+  } finally {
+    busy = false;
+  }
+  showTape();
+  showReadouts();
+}
+
+// The readouts are drawn from the tape: its totals over time, and its latest moment.
+let readoutsOpen = false;
+const drawReadouts = readoutsPanel($("readouts"));
+function showReadouts() {
+  $("readouts").hidden = !readoutsOpen;
+  $("toggle-readouts").setAttribute("aria-pressed", String(readoutsOpen));
+  const last = moments.at(-1);
+  if (readoutsOpen && last) drawReadouts(moments.map((m) => ({ time: m.time, ...m.sums })), phase(last.state, physics.gamma, BINS));
+}
+$("toggle-readouts").onclick = () => {
+  readoutsOpen = !readoutsOpen;
+  if (readoutsOpen) showLayers = showPhysics = false;
+  showLayerState();
+  showPhysicsState();
+  showReadouts();
+  // Nothing kept yet, or nothing recent: take a moment now so there is something to show.
+  if (readoutsOpen && !playing) void remember();
+};
+
+/** Put the simulation back to a moment on the tape, and pause there. */
+function rewind(moment: Moment) {
+  if (!sim || busy) return;
+  playing = false;
+  stroke = null;
+  sim.restore(moment.state, moment.particles, moment.time);
+  applyPlayback();
+  showTime();
+  showCount();
+  showTape();
+}
+
+/** Undo: go back to the moment before the latest edit, keeping where we were so it can be redone. */
+async function undo() {
+  if (!sim || busy) return;
+  const before = [...moments].reverse().find((moment) => moment.edit && moment.time <= sim!.time);
+  if (!before) return note("nothing to undo");
+  busy = true;
+  const after = await capture(false).finally(() => (busy = false));
+  undone.push({ before, after });
+  rewind(before);
+  moments = moments.filter((moment) => moment !== before && moment.time <= before.time);
+  showTape();
+}
+
+/** Redo: return to where the last undo was made from, with its edit back on the tape. */
+function redo() {
+  const last = undone.pop();
+  if (!last) return note("nothing to redo");
+  moments.push(last.before);
+  rewind(last.after);
+}
+$("undo").onclick = () => void undo();
+$("redo").onclick = redo;
+
+const marks = new WeakMap<Moment, HTMLButtonElement>();
+const tapeHead = document.createElement("i");
+
+/** Draw the tape: a mark for each moment along the time it covers, edits taller, and where the simulation is now. */
+function showTape() {
+  const now = sim?.time ?? 0;
+  const [first, last] = [moments[0]?.time ?? 0, Math.max(now, moments.at(-1)?.time ?? 0)];
+  const along = (time: number) => `${last > first ? (100 * (time - first)) / (last - first) : 100}%`;
+  const shown = moments.map((moment) => {
+    // Marks are kept from one drawing to the next, so a click on one is never lost.
+    let mark = marks.get(moment);
+    if (!mark) {
+      mark = document.createElement("button");
+      mark.className = moment.edit ? "mark edit" : "mark";
+      mark.title = `Go back to t = ${moment.time.toFixed(3)}${moment.edit ? ", before an edit" : ""}`;
+      mark.onclick = () => rewind(moment);
+      marks.set(moment, mark);
+    }
+    mark.style.left = along(moment.time);
+    return mark;
+  });
+  tapeHead.style.left = along(now);
+  const tape = $("tape");
+  if (tape.children.length !== shown.length + 1 || shown.some((mark, i) => tape.children[i] !== mark)) tape.replaceChildren(...shown, tapeHead);
+  $<HTMLButtonElement>("undo").disabled = !moments.some((moment) => moment.edit);
+  $<HTMLButtonElement>("redo").disabled = undone.length === 0;
+}
+
 function beginStroke(at: Point) {
-  if (!sim || busy || !WORKING.includes(tool())) return;
+  if (!sim || busy) return;
   const point = world(at);
+  // Tools that change the simulation leave a mark on the tape first, to undo back to.
+  const kept = ["Eyedropper", "Lasso", "Box select"].includes(tool()) ? Promise.resolve() : remember(true);
+  acts.add(placingHole() ? "black hole" : tool());
+  showLesson();
   if (placingHole()) void put([[...point, 0, 0, options.mass, 2]]);
-  else if (tool() === "Bucket") void fill(point);
+  else if (tool() === "Bucket") void kept.then(() => fill(point));
   else if (tool() === "Eyedropper") void pick(point);
-  else stroke = { from: point, at, down: at, origin: point, placed: null };
+  else if (tool() === "Explode") sim.paint({ a: point, b: point, radius: options.size * cell(), mode: "burst", density: BURST * options.power, temperature: 0 });
+  else stroke = { from: point, at, down: at, origin: point, placed: null, path: [] };
 }
 
 /** Stamps are sized by the drag from where they were pressed; a tap gives a standard size. */
@@ -680,7 +1074,65 @@ const stampRadius = () => {
   return dragged > 4 ? dragged * view.scale : 4 * options.size * cell();
 };
 
+/** Tools that act on the selection, or on a disc under the pointer when there is none. */
+const REGION_TOOLS = ["Move", "Velocity", "Spin"];
+// Speed given per unit length dragged, and heat a blast adds, at a setting of 1.
+const PUSH = 5;
+const BURST = 3;
+// How fast the heat and cool brushes work, in e-foldings a second at a setting of 1.
+const WARM_RATE = 3;
+
+/** Where a canvas point is in the world, without wrapping round a periodic box. */
+const unwrapped = (p: Point): Point => [view.cx + (p[0] - canvas.clientWidth / 2) * view.scale, view.cy + (p[1] - canvas.clientHeight / 2) * view.scale];
+
+/** Read the gas and particles back, change them, and write them again. */
+async function edit(change: (state: Float32Array<ArrayBuffer>, particles: Float32Array<ArrayBuffer>) => void) {
+  busy = true;
+  try {
+    const state = await sim!.readState();
+    const particles = await sim!.readParticles();
+    change(state, particles);
+    sim!.writeState(state);
+    sim!.setParticles(particles);
+    showCount();
+  } finally {
+    busy = false;
+  }
+}
+
+/** Finish a drag with a selecting or region tool. */
+function endEdit() {
+  const { down, at, path } = stroke!;
+  const [from, to] = [unwrapped(down), unwrapped(at)];
+  const dragged = Math.hypot(at[0] - down[0], at[1] - down[1]) > 4;
+  if (tool() === "Box select") selection = dragged ? [from, [to[0], from[1]], to, [from[0], to[1]]] : null;
+  else if (tool() === "Lasso") selection = path.length > 2 ? path : null;
+  else if (dragged && sim && !busy) {
+    const region = selection ?? disc(from, options.size * cell());
+    const drag: Point = [to[0] - from[0], to[1] - from[1]];
+    const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
+    if (tool() === "Move") {
+      void edit((state, particles) => {
+        const [dx, dy] = move(state, particles, grid, region, drag);
+        if (selection) selection = selection.map(([x, y]) => [x + dx, y + dy]);
+      });
+    } else if (tool() === "Velocity") {
+      const speed = PUSH * options.push;
+      void edit((state, particles) => kick(state, particles, grid, region, () => [speed * drag[0], speed * drag[1]]));
+    } else {
+      // Dragging right turns it clockwise on screen. The rim moves as fast as the velocity tool would send it.
+      const [cx, cy] = middle(region);
+      const rim = Math.max(...region.map(([x, y]) => Math.hypot(x - cx, y - cy)));
+      const turn = (PUSH * options.push * drag[0]) / rim;
+      void edit((state, particles) => kick(state, particles, grid, region, (x, y) => [-turn * (y - cy), turn * (x - cx)]));
+    }
+  }
+  stroke = null;
+  showPainting();
+}
+
 function endStroke() {
+  if (["Lasso", "Box select", ...REGION_TOOLS].includes(tool())) return endEdit();
   if (tool() === "Stamp" && sim && !busy) {
     const { origin } = stroke!;
     const radius = stampRadius();
@@ -688,7 +1140,7 @@ function endStroke() {
       sim.paint({ a: origin, b: origin, radius, mode: "cloud", density: options.density, temperature: options.temperature });
       reveal("gas");
     } else {
-      void put(stamp(options.stamp, origin, radius, options.density, scene().gravity ?? 0));
+      void put(stamp(options.stamp, origin, radius, options.density, physics.gravity ? physics.strength : 0, choices.turns === "clockwise"));
     }
   }
   if (tool() === "Eraser" && sim && !busy && sim.particleCount > 0) {
@@ -707,15 +1159,24 @@ const SPRAY_RATE = 4;
 
 /** Lay down what the held tool paints over the last `seconds`. */
 function paintStroke(seconds: number) {
-  if (tool() === "Stamp") return;
+  if (["Stamp", "Box select", ...REGION_TOOLS].includes(tool())) return;
+  if (tool() === "Lasso") {
+    // Keep a point for every few pixels the pointer travels.
+    const last = stroke!.path.at(-1);
+    const here = unwrapped(stroke!.at);
+    if (!last || Math.hypot(here[0] - last[0], here[1] - last[1]) > 3 * view.scale) stroke!.path.push(here);
+    return;
+  }
   const from = stroke!.from;
   const to = world(stroke!.at);
   stroke!.from = to;
   const radius = options.size * cell();
   const brush = { a: from, b: to, radius, density: options.density, temperature: options.temperature };
 
-  if (tool() === "Eraser") {
-    sim!.paint({ ...brush, mode: "erase" }, { particles: true });
+  if (tool() === "Heat" || tool() === "Cool") {
+    sim!.paint({ ...brush, mode: tool() === "Heat" ? "heat" : "cool", density: WARM_RATE * options.power * seconds });
+  } else if (tool() === "Eraser") {
+    sim!.paint({ ...brush, mode: "erase" }, { gas: choices.removes !== "particles", particles: choices.removes !== "gas" });
   } else if (material === "gas") {
     // The spray builds gas up, reaching the chosen density after a quarter of a second in one place.
     // The pencil draws a thin line at that density.
@@ -741,7 +1202,7 @@ function paintStroke(seconds: number) {
 /** The ring that shows where and how wide the tool will paint. */
 function showRing() {
   const ring = $("brush");
-  const sized = ["Spray", "Eraser", "Stamp"].includes(tool()) && !placingHole();
+  const sized = ["Spray", "Eraser", "Stamp", "Heat", "Cool", "Explode"].includes(tool()) ? !placingHole() : REGION_TOOLS.includes(tool()) && !selection;
   const centre = stroke && tool() === "Stamp" ? stroke.down : hover;
   ring.hidden = !sized || !centre || !sim;
   if (ring.hidden) return;
@@ -749,6 +1210,42 @@ function showRing() {
   ring.style.left = `${centre![0] - radius}px`;
   ring.style.top = `${centre![1] - radius}px`;
   ring.style.width = ring.style.height = `${2 * radius}px`;
+}
+
+/** Draw the selection's outline and, during a drag, the arrow of a push or a move. */
+function showOverlay() {
+  const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+  const place = ([x, y]: Point): Point => [(x - view.cx) / view.scale + w / 2, (y - view.cy) / view.scale + h / 2];
+  const acting = stroke && REGION_TOOLS.includes(tool());
+
+  // The outline being drawn, else the selection, carried along while it is being moved.
+  let outline = selection;
+  if (stroke && tool() === "Box select") {
+    const [a, b] = [unwrapped(stroke.down), unwrapped(stroke.at)];
+    outline = [a, [b[0], a[1]], b, [a[0], b[1]]];
+  } else if (stroke && tool() === "Lasso") {
+    outline = stroke.path;
+  } else if (acting && tool() === "Move") {
+    const [a, b] = [unwrapped(stroke!.down), unwrapped(stroke!.at)];
+    outline = (selection ?? disc(a, options.size * cell())).map(([x, y]) => [x + b[0] - a[0], y + b[1] - a[1]]);
+  }
+  const shape = $("selection");
+  shape.toggleAttribute("hidden", !outline || outline.length < 2);
+  if (outline) {
+    // In a periodic box, draw the copy of the outline nearest the view.
+    const [mx, my] = middle(outline);
+    const shift: Point = box.open ? [0, 0] : [box.lx * Math.round((view.cx - mx) / box.lx), box.ly * Math.round((view.cy - my) / box.ly)];
+    shape.setAttribute("points", outline.map(([x, y]) => place([x + shift[0], y + shift[1]]).map((v) => v.toFixed(1)).join(",")).join(" "));
+  }
+
+  const arrow = $("arrow");
+  arrow.toggleAttribute("hidden", !acting);
+  if (acting) {
+    arrow.setAttribute("x1", String(stroke!.down[0]));
+    arrow.setAttribute("y1", String(stroke!.down[1]));
+    arrow.setAttribute("x2", String(stroke!.at[0]));
+    arrow.setAttribute("y2", String(tool() === "Spin" ? stroke!.down[1] : stroke!.at[1]));
+  }
 }
 
 // --- Physics ---------------------------------------------------------------
@@ -763,13 +1260,14 @@ const showPhysicsTabs = physicsPanel(
     physics = { ...physics, ...changed };
     sim?.setPhysics(physics);
     showPhysicsState();
+    showLesson();
   },
 );
 
 /** Bring the physics panel in step with the settings. */
 function showPhysicsState() {
   $("physics").hidden = !showPhysics;
-  $("toggle-physics").textContent = `${showPhysics ? "[x]" : "[ ]"} physics`;
+  $("toggle-physics").setAttribute("aria-pressed", String(showPhysics));
   showPhysicsTabs();
 }
 
@@ -818,6 +1316,8 @@ async function start() {
     last = now;
     if (stroke && !busy) paintStroke(elapsed);
     showRing();
+    showOverlay();
+    if (playing && !busy && !stroke && now - lastKept > 1000 * KEEP_EVERY) void remember();
     owed = Math.min(MOST_STEPS, owed + STEPS_PER_SECOND * speed * elapsed);
     // A frame that ran long gets fewer steps, not more, so a heavy scene slows down rather than seizing up.
     const steps = Math.min(Math.floor(owed), elapsed > 0.025 ? 2 : MOST_STEPS);
@@ -833,6 +1333,10 @@ async function start() {
     }
 
     renderer!.draw(layers, physics.gamma, faint, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
+    if (wantPicture) {
+      wantPicture = false;
+      canvas.toBlob((blob) => blob && download(blob, "simulation.png"));
+    }
     $("status-zoom").textContent = `zoom ×${(fitScale() / view.scale).toFixed(1)}`;
     frames++;
     if (now - since >= 500) {
@@ -849,3 +1353,28 @@ start().catch((error) => {
   console.error(`simstudio ${error}`);
   message(String(error));
 });
+
+// Kiosk mode, for a stand: nothing can be saved or shared, and after two idle
+// minutes the app goes back to a running scene and the welcome.
+if (new URLSearchParams(location.search).has("kiosk")) {
+  $("file").hidden = true;
+  let idle = 0;
+  const wake = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      startLesson(null);
+      pickScene(SCENES.findIndex((each) => each.name === "halo merger"));
+      playing = true;
+      applyPlayback();
+      void ask(WELCOME, "begin", "");
+    }, 120000);
+  };
+  for (const event of ["pointerdown", "keydown", "wheel"]) addEventListener(event, wake, { passive: true });
+  wake();
+}
+
+// First visit: say what this is.
+if (!saved("welcomed") && !location.search.includes("check")) {
+  save("welcomed", "yes");
+  void ask(WELCOME, "begin", "");
+}
