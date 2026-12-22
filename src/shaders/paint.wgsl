@@ -4,9 +4,9 @@ struct Brush {
   a: vec2f,         // start of the stroke segment, in box coordinates
   b: vec2f,         // end of it
   radius: f32,
-  mode: f32,        // 0 add gas, 1 set gas, 2 erase, 3 add a cloud centred on a, 4 heat, 5 cool, 6 burst
-  density: f32,     // added at the centre (0, 3) or set (1); strength of 4, 5 and 6
-  temperature: f32, // pressure over density of painted gas
+  mode: f32,        // 0 add gas, 1 set gas, 2 erase, 3 add a cloud centred on a, 4 warm or chill, 5 stir
+  density: f32,     // added at the centre (0, 3) or set (1); how far 4 goes towards its temperature; speed 5 adds
+  temperature: f32, // pressure over density of painted gas, or that 4 brings the gas to
 };
 
 @group(0) @binding(0) var<storage, read> params: Params;
@@ -17,9 +17,6 @@ struct Brush {
 
 // Erased gas is thinned to this density, not to nothing: the solver needs something in every cell.
 const ERASED = 1e-5;
-// The hottest the heat brush makes gas and the coldest the cool brush does, as pressure over density.
-const HOTTEST = 100.0;
-const COLDEST = 1e-3;
 
 // The shortest way from one point to another, which in a periodic box may be round the back.
 fn between(d: vec2f) -> vec2f {
@@ -61,17 +58,26 @@ fn gas(@builtin(global_invocation_id) id: vec3u) {
       let v = u.yz / rho;
       let painted = brush.density * vec4f(1.0, v, heat + 0.5 * dot(v, v));
       u = mix(u, painted, soft);
-    } else if (brush.mode >= 4.0) {
-      // Heat and cool scale the gas's heat up or down; a burst adds heat in
-      // proportion to the gas there, as an explosion would.
+    } else if (brush.mode == 4.0) {
+      // Bring the gas towards the brush's temperature, most of the way after a short hold. Its motion is left alone.
       let motion = 0.5 * dot(u.yz, u.yz) / rho;
-      var warm = max(u.w - motion, 0.0);
-      if (brush.mode == 6.0) { warm += rho * brush.density * soft; }
-      // Both stop at a limit, so neither runs so far that the other takes an age to bring the gas back:
-      // gas cooled to nothing could never be warmed again, and the hottest is all the solver can step through.
-      else if (brush.mode == 5.0) { warm = max(warm * exp(-brush.density * soft), min(warm, rho * COLDEST / (params.gamma - 1.0))); }
-      else { warm = min(warm * exp(brush.density * soft), max(warm, rho * HOTTEST / (params.gamma - 1.0))); }
-      u.w = motion + warm;
+      let warm = max(u.w - motion, 0.0);
+      u.w = motion + mix(warm, rho * heat, 1.0 - exp(-brush.density * soft));
+    } else if (brush.mode == 5.0) {
+      // Stir: eddies about as wide as the brush and a few smaller, fixed in place so a hold winds them up.
+      // Each is the curl of a wave, so the push squeezes nothing.
+      let p = (vec2f(id.xy) + 0.5) / params.n;
+      var dv = vec2f(0.0);
+      for (var e = 0; e < 3; e++) {
+        let k = 3.14159265 * (1.0 + 0.7 * f32(e)) / brush.radius;
+        let turn = 1.3 * f32(e);
+        let q = k * vec2f(cos(turn) * p.x - sin(turn) * p.y, sin(turn) * p.x + cos(turn) * p.y);
+        let local = vec2f(sin(q.x) * cos(q.y), -cos(q.x) * sin(q.y));
+        dv += vec2f(cos(turn) * local.x + sin(turn) * local.y, -sin(turn) * local.x + cos(turn) * local.y) / (1.0 + f32(e));
+      }
+      dv *= brush.density * soft;
+      u.w += dot(u.yz, dv) + 0.5 * rho * dot(dv, dv);
+      u = vec4f(u.x, u.yz + rho * dv, u.w);
     } else {
       // What is left is thin, still, and no warmer than fresh paint. Left hot
       // or moving, a wiped canvas would hold the time step down to a crawl.

@@ -20,7 +20,7 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Zoom | scroll wheel, trackpad pinch, two-finger pinch |
 | Pan | space + drag, middle-button drag, two-finger drag |
 | Rewind | the strip beside `undo` is a tape: a mark for each moment kept while playing, sparser the older it is, taller before an edit. Click a mark to go back there. `undo` (ctrl or cmd + z) returns to before the last edit; `redo` (with shift) brings it back |
-| Keys | space plays or pauses, `.` steps, escape drops the selection. Tools: `p` pencil, `s` spray, `b` bucket, `e` eraser, `i` eyedropper, `t` stamp, `l` lasso, `x` box select, `m` move, `v` velocity, `r` spin, `h` heat, `c` cool, `k` explode |
+| Keys | space plays or pauses, `.` steps, escape drops the selection. Tools: `p` pencil, `s` spray, `b` bucket, `e` eraser, `i` eyedropper, `t` stamp, `l` lasso, `x` box select, `m` move, `v` velocity, `r` spin, `h` temperature, `w` stir, `k` explode |
 | Run | `play`, `step` (a short burst) and speed buttons, bottom left. The status bar shows the time and the solver's time step: fast or hot gas shrinks the step and the clock slows |
 | Paint | drag on the canvas with the main button or one finger; `blank canvas` is the scene to start from |
 | Tool, material, options | tool column: material list (gas, stars, dark matter, black hole), then the tool grid, then the chosen tool's hint and settings |
@@ -35,7 +35,7 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 
 ## Lessons, kiosk, deploying
 
-The `lessons` menu starts a guided lesson: a scene and a checklist that ticks itself off as each step is done. Lessons are data in `src/lessons.ts`.
+The `lessons` menu starts a guided lesson: a scene and a checklist that ticks itself off as each step is done. Lessons are data in `src/lessons.ts`. They show only under `npm run dev`; the built site says they are coming soon.
 
 Add `?kiosk` to the address for a stand: the file menu is hidden, and after two idle minutes the app returns to a running scene and the tour.
 
@@ -46,7 +46,7 @@ Add `?kiosk` to the address for a stand: the file menu is hidden, and after two 
 | Tool | Does |
 |---|---|
 | spray | builds up gas, or scatters particles, under the brush |
-| pencil | draws a thin line of gas, or places single particles |
+| pencil | draws a line of gas or particles at the density set, as wide as `width` |
 | bucket | fills the region of similar gas density around the click |
 | eraser | clears the gas and removes particles under the brush; `removes` narrows it to one or the other |
 | eyedropper | takes the gas density and temperature under the click as the paint |
@@ -55,8 +55,9 @@ Add `?kiosk` to the address for a stand: the file menu is hidden, and after two 
 | move | carries the selection elsewhere, leaving thin gas behind |
 | velocity | sends the selection the way of the drag, faster the longer it is |
 | spin | sets the selection turning; drag right for clockwise |
-| heat, cool | warm or chill the gas under the brush while held |
-| explode | a click sets off a blast in the gas |
+| temperature | brings the gas under the brush to the temperature set while held; the canvas shows gas temperature meanwhile |
+| stir | sets the gas under the brush swirling while held |
+| explode | a click drops a ball of very hot gas that blasts outwards; `power` sets its energy |
 
 Move, velocity and spin act on a disc under the pointer when nothing is selected. The material list above the tools is greyed out for tools that do not paint with it. With the black hole material, a click places one black hole of the chosen mass.
 

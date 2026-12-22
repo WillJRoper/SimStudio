@@ -72,7 +72,7 @@ $("logo").innerHTML = logoSvg
 /** The key that picks each tool. */
 const KEYS: Record<string, string> = {
   Pencil: "p", Spray: "s", Bucket: "b", Eraser: "e", Eyedropper: "i", Stamp: "t", Lasso: "l", "Box select": "x",
-  Move: "m", Velocity: "v", Spin: "r", Heat: "h", Cool: "c", Explode: "k",
+  Move: "m", Velocity: "v", Spin: "r", Temperature: "h", Stir: "w", Explode: "k",
 };
 let activeTool = icons.findIndex((icon) => icon.name === "Spray");
 const tool = () => icons[activeTool].name;
@@ -272,6 +272,8 @@ function begin(start: Start, settings: Physics) {
 
 function loadScene() {
   era++;
+  // The scene sets its own layers; the temperature brush, if in hand, takes its view again from those.
+  gasBefore = null;
   // The first frame played keeps the start on the tape.
   lastKept = 0;
   selection = null;
@@ -481,7 +483,7 @@ const TOUR: Stop[] = [
   { at: "#toggle-physics, #menu", say: "physics switches processes on and off: gravity, cooling, star formation, black holes and feedback." },
   { at: "#toggle-scale, #menu", say: "scale says what the box stands for, from a planetary system to a cluster of galaxies, so sizes, masses and times read in real units." },
   { at: "#toggle-layers, #menu", say: "layers and readouts change what is drawn and plot energy and mass over time." },
-  { at: "#lessons, #menu", say: "lessons walk through three experiments, a step at a time." },
+  ...(import.meta.env.DEV ? [{ at: "#lessons, #menu", say: "lessons walk through three experiments, a step at a time." }] : []),
   { at: "#file", say: "file saves and opens your work, takes pictures and video, and brings this tour back." },
 ];
 const KEY_HELP = `space  play or pause        .  step
@@ -492,7 +494,7 @@ middle button + drag  pan
 
 p pencil   s spray   b bucket   e eraser   i eyedropper   t stamp
 l lasso    x box     m move     v velocity r spin
-h heat     c cool    k explode`;
+h temperature         w stir     k explode`;
 // --- Lessons -----------------------------------------------------------------
 
 let lesson: Lesson | null = null;
@@ -532,7 +534,9 @@ function showLesson() {
   panel.querySelector("button")!.onclick = () => startLesson(null);
 }
 
-menu($("lessons"), () => LESSONS.map((each) => ({ label: each.name, checked: each === lesson, run: () => startLesson(each) })));
+// ponytail: lessons are held back from the deployed site until they have had more thought; the menu stays in development.
+if (import.meta.env.DEV) menu($("lessons"), () => LESSONS.map((each) => ({ label: each.name, checked: each === lesson, run: () => startLesson(each) })));
+else $("lessons").onclick = () => void ask("Lessons are coming soon.\n\nGuided walks through spiral arms, star formation and black holes are on their way.", "close", "");
 
 menu($("help"), () => [
   { label: "tour", run: () => tour(TOUR) },
@@ -760,7 +764,7 @@ type Point = [number, number];
 const SWATCHES = [...MATERIALS, "black hole"] as const;
 let material: (typeof SWATCHES)[number] = "gas";
 // The starting temperature is cool enough that painted gas neither bursts apart nor drops straight in.
-const options = { size: 8, density: 3, temperature: 0.05, mass: 0.02, push: 1, power: 1, stamp: "disc galaxy" as Stamp };
+const options = { size: 8, density: 3, temperature: 0.05, mass: 0.02, push: 1, power: 1, warmth: 20, width: 1.5, stamp: "disc galaxy" as Stamp };
 // Gas and particles are worth painting at very different densities, so each
 // material remembers its own and `options.density` follows the one in hand.
 const densities: Record<Material, number> = { gas: 3, stars: 100, "dark matter": 100 };
@@ -783,13 +787,16 @@ const gasPainted = () => painted() === "gas";
 
 // Sliders run on a log scale between their ends.
 // `kind` is the quantity a setting is, when it has units; `hard` is how far a typed value may go.
-const SLIDERS: { key: "size" | "density" | "temperature" | "mass" | "push" | "power"; label: string; min: number; max: number; hard: readonly [number, number]; kind?: Kind; tools: string[] }[] = [
-  { key: "size", label: "size", min: 1, max: 64, hard: [1, 128], kind: "length", tools: ["Spray", "Eraser", "Stamp", "Move", "Velocity", "Spin", "Heat", "Cool", "Explode"] },
+const SLIDERS: { key: "size" | "density" | "temperature" | "mass" | "push" | "power" | "warmth" | "width"; label: string; min: number; max: number; hard: readonly [number, number]; kind?: Kind; tools: string[] }[] = [
+  { key: "size", label: "size", min: 1, max: 64, hard: [1, 128], kind: "length", tools: ["Spray", "Eraser", "Stamp", "Move", "Velocity", "Spin", "Temperature", "Stir", "Explode"] },
+  { key: "width", label: "width", min: 1, max: 32, hard: [1, 64], kind: "length", tools: ["Pencil"] },
   { key: "density", label: "density", min: 0.01, max: 300, hard: [1e-4, 3000], kind: "density", tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "temperature", label: "temperature", min: 0.01, max: 10, hard: [1e-4, 1000], kind: "temperature", tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "mass", label: "mass", min: 0.001, max: 1, hard: [1e-5, 100], kind: "mass", tools: ["Pencil", "Spray", "Bucket"] },
   { key: "push", label: "push", min: 0.1, max: 10, hard: [0.01, 100], tools: ["Velocity", "Spin", "Stamp"] },
-  { key: "power", label: "power", min: 0.1, max: 10, hard: [0.01, 100], tools: ["Heat", "Cool", "Explode"] },
+  // Beyond these the gas is too hot for the clock to keep moving.
+  { key: "power", label: "power", min: 0.1, max: 10, hard: [0.01, 30], tools: ["Stir", "Explode"] },
+  { key: "warmth", label: "temperature", min: 0.01, max: 100, hard: [1e-3, 100], kind: "temperature", tools: ["Temperature"] },
 ];
 
 /** What the eraser takes away. */
@@ -849,7 +856,7 @@ const optionRows: { show(): void }[] = [];
           const kind = slider.kind;
           if (!kind || !sim) return { label: "", per: 1 };
           // A size is kept in cells, and reads as a length once there are real units.
-          const each = kind === "length" ? reach() / options.size : 1;
+          const each = kind !== "length" ? 1 : slider.key === "width" ? cell() : reach() / options.size;
           const { label, per } = units.of(kind, each * Math.sqrt(slider.min * slider.max));
           // Without real units a size reads in cells.
           return label ? { label, per: per * each } : { label: "", per: kind === "length" ? each / cell() : 1 };
@@ -899,7 +906,7 @@ function hint(): string {
   const where = selection ? "the selection" : "all that is inside the ring";
   switch (tool()) {
     case "Pencil":
-      return placingHole() ? "click to place a black hole" : material === "gas" ? "draw a thin line of gas" : `draw a line of single ${material} particles`;
+      return placingHole() ? "click to place a black hole" : material === "gas" ? "draw a line of gas as wide as the ring" : `draw a line of ${material} particles as wide as the ring`;
     case "Spray":
       return placingHole() ? "click to place a black hole" : `hold to build up ${what} under the ring`;
     case "Bucket":
@@ -920,12 +927,12 @@ function hint(): string {
       return `drag to send ${where} that way: longer is faster`;
     case "Spin":
       return `drag sideways to set ${where} turning`;
-    case "Heat":
-      return "hold to warm the gas under the ring";
-    case "Cool":
-      return "hold to chill the gas under the ring";
+    case "Temperature":
+      return "hold to bring the gas under the ring to this temperature";
+    case "Stir":
+      return "hold to set the gas under the ring swirling";
     case "Explode":
-      return "click to set off a blast in the gas";
+      return "click to set off an explosion";
     default:
       return "";
   }
@@ -933,6 +940,7 @@ function hint(): string {
 
 /** Bring the tool column in step with the tool, material and options. */
 function showPainting() {
+  watchTemperature();
   options.density = densities[painted()];
   [...toolGrid.children].forEach((b, i) => b.setAttribute("aria-checked", String(i === activeTool)));
   const usesMaterial = ["Pencil", "Spray", "Bucket"].includes(tool());
@@ -946,6 +954,24 @@ function showPainting() {
   $("tool-hint").textContent = hint();
   optionRows.forEach((row) => row.show());
   canvas.classList.add("paint");
+}
+
+/** The gas layer as it was before the temperature brush was picked up. */
+let gasBefore: { visible: boolean; property: string; log: boolean; range: [number, number] } | null = null;
+
+/** With the temperature brush in hand the canvas shows gas temperature, so its work can be seen; afterwards it shows what it did before. */
+function watchTemperature() {
+  const gas = layers.gas;
+  if (tool() === "Temperature" && !gasBefore) {
+    gasBefore = { visible: gas.visible, property: gas.property, log: gas.log, range: [...gas.range] };
+    Object.assign(gas, { visible: true, property: "temperature" });
+    resetRange("gas");
+    showLayerState();
+  } else if (tool() !== "Temperature" && gasBefore) {
+    Object.assign(gas, gasBefore);
+    gasBefore = null;
+    showLayerState();
+  }
 }
 
 let noteTimer = 0;
@@ -1205,21 +1231,32 @@ function beginStroke(at: Point) {
   if (placingHole()) void kept.then(() => put([[...point, 0, 0, options.mass, 2]]));
   else if (tool() === "Bucket") void kept.then(() => fill(point));
   else if (tool() === "Eyedropper") void pick(point);
-  else if (tool() === "Explode") sim.paint({ a: point, b: point, radius: options.size * cell(), mode: "burst", density: BURST * options.power, temperature: 0 });
+  else if (tool() === "Explode") {
+    // A ball of hot gas, there whatever it lands on, so a blast goes off even in an empty box.
+    const radius = options.size * cell();
+    sim.paint({ a: point, b: point, radius, mode: "add", density: EJECTA, temperature: BLAST * options.power });
+    reveal("gas");
+    // Its energy: about three fifths of the ring is filled, at the heat of that temperature.
+    note(`explosion of ${units.tell("energy", (0.6 * Math.PI * radius ** 2 * EJECTA * BLAST * options.power) / (physics.gamma - 1))}`);
+  }
   else stroke = { from: unwrapped(at), at, down: at, origin: point, placed: null, path: [], kept, since: performance.now() };
 }
 
 /** Tools that work on whole objects reach four times as far as a brush of the same size. */
 const wide = () => tool() === "Stamp" || REGION_TOOLS.includes(tool());
 /** How far out the tool in hand reaches from the pointer. */
-const reach = () => (wide() ? 4 : 1) * options.size * cell();
+const reach = () => (tool() === "Pencil" ? options.width : (wide() ? 4 : 1) * options.size) * cell();
 
 /** Tools that act on the selection, or on a disc under the pointer when there is none. */
 const REGION_TOOLS = ["Move", "Velocity", "Spin"];
-// Speed given per unit length dragged, and heat a blast adds, at a setting of 1.
+// Speed given per unit length dragged, at a setting of 1.
 const PUSH = 5;
-const BURST = 3;
-// How fast the heat and cool brushes work, in e-foldings a second at a setting of 1.
+// The gas an explosion throws out: its density, and its temperature at a power of 1.
+const EJECTA = 1;
+const BLAST = 20;
+// Speed the stir brush adds each second at a power of 1.
+const STIR = 1.5;
+// How fast the temperature brush works: the gap to its temperature shrinks by e this many times a second.
 const WARM_RATE = 3;
 
 /** Where a canvas point is in the world, without wrapping round a periodic box. */
@@ -1355,20 +1392,22 @@ function paintStroke(seconds: number) {
   const radius = options.size * cell();
   const brush = { a: from, b: to, radius, density: options.density, temperature: options.temperature };
 
-  if (tool() === "Heat" || tool() === "Cool") {
-    sim!.paint({ ...brush, mode: tool() === "Heat" ? "heat" : "cool", density: WARM_RATE * options.power * seconds });
+  if (tool() === "Temperature") {
+    sim!.paint({ ...brush, mode: "warm", density: WARM_RATE * seconds, temperature: options.warmth });
+  } else if (tool() === "Stir") {
+    sim!.paint({ ...brush, mode: "stir", density: STIR * options.power * seconds });
   } else if (tool() === "Eraser") {
     sim!.paint({ ...brush, mode: "erase" }, { gas: choices.removes !== "particles", particles: choices.removes !== "gas" });
   } else if (material === "gas") {
     // The spray builds gas up, reaching the chosen density after a quarter of a second in one place.
-    // The pencil draws a thin line at that density.
+    // The pencil draws a line of its width at that density.
     if (tool() === "Spray") sim!.paint({ ...brush, mode: "add", density: options.density * seconds * SPRAY_RATE });
-    else sim!.paint({ ...brush, mode: "set", radius: 1.5 * cell() });
+    else sim!.paint({ ...brush, mode: "set", radius: options.width * cell() });
     reveal("gas");
   } else if (tool() === "Spray") {
     void put(scatter(from, to, radius, options.density * Math.PI * radius ** 2 * seconds * SPRAY_RATE, painted(), SPRAY_MOST * seconds));
   } else {
-    // The pencil places single particles, a cell and a half apart along the stroke.
+    // The pencil places single particles, a cell and a half apart along the stroke, and as far apart across its width.
     const gap = 1.5 * cell();
     const dots: Point[] = stroke!.placed ? [] : [from];
     let last = stroke!.placed ?? from;
@@ -1377,7 +1416,8 @@ function paintStroke(seconds: number) {
       dots.push(last);
     }
     stroke!.placed = last;
-    void put(dots.flatMap((dot) => scatter(dot, dot, 0, PARTICLE_MASS, painted())));
+    const across = Math.max(1, Math.round((2 * options.width) / 1.5 - 1));
+    void put(dots.flatMap((dot) => scatter(dot, dot, across > 1 ? options.width * cell() : 0, across * PARTICLE_MASS, painted())));
   }
 }
 
@@ -1395,7 +1435,7 @@ function showRuler() {
 /** The ring that shows where and how wide the tool will paint. */
 function showRing() {
   const ring = $("brush");
-  const sized = ["Spray", "Eraser", "Stamp", "Heat", "Cool", "Explode"].includes(tool()) ? !placingHole() : REGION_TOOLS.includes(tool()) && !selection;
+  const sized = ["Pencil", "Spray", "Eraser", "Stamp", "Temperature", "Stir", "Explode"].includes(tool()) ? !placingHole() : REGION_TOOLS.includes(tool()) && !selection;
   // During a drag the ring stays where the press was: that is what gets stamped, pushed or turned.
   const centre = stroke && wide() ? stroke.down : hover;
   ring.hidden = !sized || !centre || !sim;

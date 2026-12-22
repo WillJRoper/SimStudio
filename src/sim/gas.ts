@@ -90,14 +90,14 @@ export interface Brush {
   a: [number, number];
   b: [number, number];
   radius: number;
-  /** What it does to gas: add, set, erase, add a cloud centred on `a`, heat, cool, or set off a burst. */
-  mode: "add" | "set" | "erase" | "cloud" | "heat" | "cool" | "burst";
-  /** Gas density added at the centre, or set; for heat, cool and burst, how strongly. */
+  /** What it does to gas: add, set, erase, add a cloud centred on `a`, bring to a temperature, or stir. */
+  mode: "add" | "set" | "erase" | "cloud" | "warm" | "stir";
+  /** Gas density added at the centre, or set; for warm, how far to go; for stir, the speed added. */
   density: number;
-  /** Pressure over density of painted gas. */
+  /** Pressure over density of painted gas, or the temperature warm brings gas to. */
   temperature: number;
 }
-const BRUSH_MODES = ["add", "set", "erase", "cloud", "heat", "cool", "burst"];
+const BRUSH_MODES = ["add", "set", "erase", "cloud", "warm", "stir"];
 
 /** Everything needed to start a simulation. */
 export interface Start {
