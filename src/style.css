@@ -235,8 +235,8 @@ main {
 }
 
 /* The typed value: plain until it is hovered or in use. */
-.option input[type="number"] {
-  width: 52px;
+.option input.number {
+  width: 64px;
   padding: 0 2px;
   border: 1px solid transparent;
   border-radius: 0;
@@ -247,8 +247,8 @@ main {
   appearance: textfield;
 }
 
-.option input[type="number"]:hover,
-.option input[type="number"]:focus {
+.option input.number:hover,
+.option input.number:focus {
   border-color: var(--ink);
   background: var(--well);
 }
@@ -741,7 +741,7 @@ main {
 }
 
 /* The tool column is narrow, so its typed values are too. */
-.options input[type="number"] {
+.options input.number {
   width: 52px;
 }
 

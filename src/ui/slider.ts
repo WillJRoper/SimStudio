@@ -36,8 +36,10 @@ export function logSlider(
   input.oninput = () => set(min * Math.exp(Number(input.value) * span));
   // The same value as a number, for typing an exact one.
   const typed = document.createElement("input");
-  typed.type = "number";
-  typed.step = "any";
+  // Plain text, so powers of ten such as 1e6 can be typed in any browser.
+  typed.type = "text";
+  typed.inputMode = "decimal";
+  typed.className = "number";
   typed.title = "Type a value: it can go past the ends of the slider";
   typed.onchange = () => {
     const value = Number(typed.value) / (unit?.().per ?? 1);

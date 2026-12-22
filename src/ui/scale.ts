@@ -1,8 +1,15 @@
 // The scale panel: what the box stands for, from a list or typed in.
 
-import { AU, compact, SCALES, type Scale } from "../units";
+import { AU, SCALES, type Scale } from "../units";
 
 const WIDTHS: [string, number][] = [["AU", AU], ["pc", 1], ["kpc", 1e3], ["Mpc", 1e6]];
+
+/** A value as it can be typed back: six figures, in powers of ten once very large or small. */
+const exact = (value: number) => {
+  const round = Number(value.toPrecision(6));
+  return round >= 1e6 || round < 1e-3 ? round.toExponential().replace("e+", "e") : String(round);
+};
+const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.abs(b);
 
 /**
  * Build the panel inside `panel`. `state` gives the scale in use, whether the
@@ -27,9 +34,10 @@ export function scalePanel(panel: HTMLElement, state: () => { scale: Scale; lock
     made.className = "scale-row";
     made.append(label);
     const input = document.createElement("input");
-    input.type = "number";
-    input.step = "any";
-    input.min = "0";
+    // Plain text, so powers of ten such as 1e6 can be typed in any browser.
+    input.type = "text";
+    input.inputMode = "decimal";
+    input.className = "number";
     made.append(input);
     return [made, input] as const;
   };
@@ -64,9 +72,12 @@ export function scalePanel(panel: HTMLElement, state: () => { scale: Scale; lock
     const real = scale.width > 0;
     // The largest unit the width comes to at least one of.
     const fit = WIDTHS.reduce((best, [, size], i) => (scale.width >= size ? i : best), 0);
-    if (document.activeElement !== width) width.value = real ? compact(scale.width / WIDTHS[fit][1]) : "";
-    if (document.activeElement !== unit && real) unit.selectedIndex = fit;
-    if (document.activeElement !== mass) mass.value = real ? compact(scale.mass) : "";
+    // What was typed stays as typed while it still says the scale in use: rewriting it would round it, or change its unit.
+    if (!real || !same(Number(width.value) * WIDTHS[unit.selectedIndex][1], scale.width)) {
+      width.value = real ? exact(scale.width / WIDTHS[fit][1]) : "";
+      if (real) unit.selectedIndex = fit;
+    }
+    if (!real || !same(Number(mass.value), scale.mass)) mass.value = real ? exact(scale.mass) : "";
     width.disabled = unit.disabled = mass.disabled = locked;
     facts.textContent = lines.join("\n");
   };

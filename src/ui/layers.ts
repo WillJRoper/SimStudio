@@ -55,8 +55,10 @@ export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (com
     };
     const bounds = [0, 1].map((side) => {
       const input = document.createElement("input");
-      input.type = "number";
-      input.step = "any";
+      // Plain text, so powers of ten such as 1e6 can be typed in any browser.
+      input.type = "text";
+      input.inputMode = "decimal";
+      input.className = "number";
       input.setAttribute("aria-label", `${component}: ${side ? "top" : "bottom"} of range`);
       input.onchange = () => {
         const value = Number(input.value) / unit(component).per;

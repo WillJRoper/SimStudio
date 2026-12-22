@@ -8,8 +8,8 @@ export interface Progress {
   time: number;
   physics: Physics;
   /** Totals at each moment the tape has kept, oldest first. */
-  history: Sums[];
-  /** What has been done on the canvas: tool names, and "black hole" once one is placed. */
+  history: (Sums & { time: number })[];
+  /** What has been done on the canvas: tool names, "black hole" once one is placed, and "gas sprayed" after a long spray of gas. */
   acts: Set<string>;
 }
 
@@ -37,7 +37,8 @@ export const LESSONS: Lesson[] = [
       },
       {
         say: "Click the left end of the tape to go back to the start. Then open physics > gravity, double the strength, and play again: a harder pull, a tighter pass.",
-        done: (now) => now.physics.strength >= 2 && now.time > 0.3,
+        // A slider set to read 2 may sit a hair under it.
+        done: (now) => now.physics.strength >= 1.9 && now.time > 0.3,
       },
     ],
   },
@@ -65,12 +66,15 @@ export const LESSONS: Lesson[] = [
     scene: "blank canvas",
     steps: [
       { say: "Pick black hole in the material list and click on the canvas to place one.", done: (now) => now.acts.has("black hole") },
-      { say: "Pick gas, take the spray, and hold it over the black hole for a few seconds to build a thick cloud around it.", done: (now) => now.acts.has("Spray") },
+      { say: "Pick gas, take the spray, and hold it over the black hole for a few seconds to build a thick cloud around it.", done: (now) => now.acts.has("gas sprayed") },
       {
         say: "Press play. Gas that falls inside the ring is swallowed and the hole grows: play until it has put on a twentieth of its mass.",
         done: (now) => {
-          const masses = now.history.map((sums) => sums.holes).filter((mass) => mass > 0);
-          return masses.length > 1 && masses.at(-1)! > 1.05 * Math.min(...masses);
+          // Growth is counted from the most the holes weighed when the first was placed and the clock next moved on:
+          // putting down more of them is not feeding one.
+          const held = now.history.filter((sums) => sums.holes > 0);
+          const placed = Math.max(...held.filter((sums) => sums.time <= held[0].time).map((sums) => sums.holes));
+          return now.time > 0.01 && held.length > 1 && held.at(-1)!.holes > 1.05 * placed;
         },
       },
     ],

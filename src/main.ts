@@ -270,6 +270,8 @@ function begin(start: Start, settings: Physics) {
 
 function loadScene() {
   era++;
+  // The first frame played keeps the start on the tape.
+  lastKept = 0;
   selection = null;
   moments = [];
   undone = [];
@@ -348,10 +350,11 @@ function pickScene(index: number) {
   sceneIndex = index;
   loadScene();
 }
-menu($("scene"), () => SCENES.map((each, i) => ({ label: each.name, checked: i === sceneIndex && !opened, run: () => pickScene(i) })));
+menu($("scene"), () => SCENES.map((each, i) => ({ label: each.name, checked: i === sceneIndex && !opened, run: () => (startLesson(null), pickScene(i)) })));
 
 // A clean sheet: the blank canvas, paused.
 function newCanvas() {
+  startLesson(null);
   playing = false;
   applyPlayback();
   pickScene(SCENES.findIndex((s) => s.name === "blank canvas"));
@@ -489,10 +492,13 @@ let lesson: Lesson | null = null;
 let lessonStep = 0;
 /** What has been done on the canvas since the lesson began. */
 const acts = new Set<string>();
+/** The lesson and step the panel was last drawn for. */
+let lessonShown = "";
 
 function startLesson(chosen: Lesson | null) {
   lesson = chosen;
   lessonStep = 0;
+  lessonShown = "";
   acts.clear();
   if (chosen) {
     playing = false;
@@ -507,9 +513,9 @@ function showLesson() {
   const panel = $("lesson");
   panel.hidden = !lesson;
   if (!lesson || !sim) return;
-  const before = lessonStep;
-  lessonStep = reached(lesson, { time: sim.time, physics, history: moments.map((m) => m.sums), acts }, lessonStep);
-  if (lessonStep === before && panel.childElementCount) return;
+  lessonStep = reached(lesson, { time: sim.time, physics, history: moments.map((m) => ({ ...m.sums, time: m.time })), acts }, lessonStep);
+  if (lessonShown === `${lesson.name} ${lessonStep}`) return;
+  lessonShown = `${lesson.name} ${lessonStep}`;
   const finished = lessonStep === lesson.steps.length;
   panel.innerHTML = `<b></b><ol>${lesson.steps.map((_, i) => `<li class="${i < lessonStep ? "done" : i === lessonStep ? "now" : ""}"></li>`).join("")}</ol><p></p><button class="text-button">leave lesson</button>`;
   panel.querySelector("b")!.textContent = lesson.name;
@@ -543,6 +549,8 @@ let playing = false;
 let speed = 1;
 
 function applyPlayback() {
+  // The moment play is pressed goes on the tape, so there is always a mark to come back to.
+  if (playing) lastKept = 0;
   // A selection marks a place: once things move, what it held is somewhere else.
   if (playing && selection) {
     selection = null;
@@ -733,7 +741,7 @@ const painted = (): Material => (tool() === "Stamp" ? STAMP_MATERIAL[options.sta
 const placingHole = () => material === "black hole" && ["Pencil", "Spray", "Bucket"].includes(tool());
 
 /** A press on the canvas in progress, for the tools that work by dragging. */
-let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null; path: Point[]; kept: Promise<void>; over?: boolean } | null = null;
+let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null; path: Point[]; kept: Promise<void>; since: number; over?: boolean } | null = null;
 /** The selected region's outline, in world coordinates that do not wrap; null when nothing is selected. */
 let selection: Point[] | null = null;
 /** Where the pointer is over the canvas, in CSS pixels. */
@@ -1169,7 +1177,7 @@ function beginStroke(at: Point) {
   else if (tool() === "Bucket") void kept.then(() => fill(point));
   else if (tool() === "Eyedropper") void pick(point);
   else if (tool() === "Explode") sim.paint({ a: point, b: point, radius: options.size * cell(), mode: "burst", density: BURST * options.power, temperature: 0 });
-  else stroke = { from: unwrapped(at), at, down: at, origin: point, placed: null, path: [], kept };
+  else stroke = { from: unwrapped(at), at, down: at, origin: point, placed: null, path: [], kept, since: performance.now() };
 }
 
 /** Tools that work on whole objects reach four times as far as a brush of the same size. */
@@ -1258,6 +1266,7 @@ function endStroke() {
 }
 
 function finishStroke() {
+  if (tool() === "Spray" && material === "gas" && performance.now() - stroke!.since > 1500) acts.add("gas sprayed");
   if (["Lasso", "Box select", ...REGION_TOOLS].includes(tool())) return endEdit();
   if (tool() === "Stamp" && sim && !busy) {
     const { origin, down, at } = stroke!;
@@ -1591,6 +1600,9 @@ if (new URLSearchParams(location.search).has("kiosk")) {
   const wake = () => {
     clearTimeout(idle);
     idle = setTimeout(() => {
+      // Left alone it starts over every two minutes, so the stand never runs down to an empty box.
+      wake();
+      $<HTMLDialogElement>("ask").close();
       startLesson(null);
       pickScene(SCENES.findIndex((each) => each.name === "halo merger"));
       playing = true;
@@ -1598,7 +1610,8 @@ if (new URLSearchParams(location.search).has("kiosk")) {
       tour(TOUR);
     }, 120000);
   };
-  for (const event of ["pointerdown", "keydown", "wheel"]) addEventListener(event, wake, { passive: true });
+  // Caught on the way down, before the tour can keep a key press to itself. Moving the pointer counts as being there.
+  for (const event of ["pointerdown", "pointermove", "keydown", "wheel"]) addEventListener(event, wake, { passive: true, capture: true });
   wake();
 }
 
