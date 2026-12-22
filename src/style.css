@@ -1588,3 +1588,62 @@ kbd {
     display: none;
   }
 }
+
+/* A phone on its side: too short to stack everything, so the tools stand in a column beside the canvas,
+   the time controls keep to one row, and panels open as a sheet down the right. */
+@media (max-height: 480px) and (orientation: landscape) {
+  .topbar {
+    height: 40px;
+  }
+
+  main {
+    flex-direction: row;
+  }
+
+  .tools {
+    order: 0;
+    flex: none;
+    width: 116px;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 6px;
+    border-top: 0;
+    border-right: 1px solid var(--ink);
+    overflow: hidden auto;
+  }
+
+  .tools .tool-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    justify-items: center;
+  }
+
+  .tools .materials {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .status .tape {
+    min-width: 120px;
+  }
+
+  .status {
+    flex-wrap: nowrap;
+    padding: 4px 12px;
+    overflow-x: auto;
+  }
+
+  .stage .panel.layers,
+  .stage .panel.physics,
+  .stage .panel.readouts {
+    top: 0;
+    bottom: 0;
+    left: auto;
+    right: 0;
+    width: min(380px, 60%);
+    max-height: none;
+    border-width: 0 0 0 1px;
+    overflow-y: auto;
+  }
+}

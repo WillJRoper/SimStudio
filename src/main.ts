@@ -324,6 +324,9 @@ function togglePanel(which: "layers" | "physics" | "readouts" | "scale") {
   else if (which === "physics") showPhysics = !was;
   else if (which === "readouts") readoutsOpen = !was;
   else showScale = !was;
+  // On a phone the menu the panel was picked from would lie over it.
+  $("links").classList.remove("open");
+  $("menu").setAttribute("aria-expanded", "false");
   showReadouts();
   showLayerState();
   showPhysicsState();
