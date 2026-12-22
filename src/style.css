@@ -1147,8 +1147,9 @@ kbd {
 
 /* The lesson in hand: its steps as a checklist, the current one spelled out. */
 .lesson {
-  left: 14px;
-  bottom: 14px;
+  /* Out of the corner the other panels open in, and clear of the ruler. */
+  right: 14px;
+  bottom: 48px;
   width: 340px;
   font-size: 12px;
 }

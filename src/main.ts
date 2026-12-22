@@ -382,7 +382,7 @@ async function saveFile() {
   busy = true;
   try {
     const [state, particles] = [await sim.readState(), (await sim.readParticles()).slice()];
-    const saved: Saved = { simstudio: 1, nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open, time: sim.time, physics, scale: scaleLocked() ? undefined : scale, state, particles };
+    const saved: Saved = { simstudio: 1, nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open, time: sim.time, physics, scale, scene: scene().name, state, particles };
     download(new Blob([write(saved)], { type: "application/json" }), "simulation.simstudio");
     note("saved");
   } finally {
@@ -406,6 +406,8 @@ function openFile() {
       moments = [];
       undone = [];
       opened = true;
+      // Shown with the colour ranges of the scene it began as; a file that does not say began as a blank canvas.
+      sceneIndex = sceneNamed(saved.scene ?? null) >= 0 ? sceneNamed(saved.scene ?? null) : sceneNamed("blank canvas");
       $("scene").textContent = `scene:${file.name.replace(/\.simstudio$/, "")}`;
       box = { ...box, open: saved.open };
       // Files from before feedback had four switches name one way for both sources, and say what gas turns into.
@@ -1072,7 +1074,7 @@ let moments: Moment[] = [];
 let lastKept = 0;
 
 /** Edits undone and not yet redone: the moment before each, and the moment it was undone from. */
-let undone: { before: Moment; after: Moment }[] = [];
+let undone: { before: Moment; after: Moment; later: Moment[] }[] = [];
 /** Counts scenes and files loaded: a moment read from the one before has no place on this one's tape. */
 let era = 0;
 
@@ -1144,7 +1146,8 @@ async function undo() {
   const from = era;
   const after = await capture(false).finally(() => (busy = false));
   if (from !== era) return;
-  undone.push({ before, after });
+  // What the tape held after the edit comes back with a redo.
+  undone.push({ before, after, later: moments.filter((moment) => moment !== before && moment.time >= before.time) });
   rewind(before);
   moments = moments.filter((moment) => moment !== before && moment.time <= before.time);
   showTape();
@@ -1155,7 +1158,7 @@ function redo() {
   if (!sim || busy) return;
   const last = undone.pop();
   if (!last) return note("nothing to redo");
-  moments.push(last.before);
+  moments.push(last.before, ...last.later);
   rewind(last.after);
 }
 $("undo").onclick = () => void undo();
@@ -1257,7 +1260,10 @@ function endEdit() {
     const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
     if (tool() === "Move") {
       void edit((state, particles) => {
+        const count = () => particles.reduce((sum, mass, i) => sum + (i % PARTICLE_FLOATS === 4 && mass > 0 ? 1 : 0), 0);
+        const had = count();
         const [dx, dy] = move(state, particles, grid, region, drag);
+        if (count() < had) note(`${had - count()} particles went over the edge and are gone: undo brings them back`);
         if (selection) selection = selection.map(([x, y]) => [x + dx, y + dy]);
       });
     } else if (tool() === "Velocity") {
@@ -1389,7 +1395,8 @@ function showRuler() {
 function showRing() {
   const ring = $("brush");
   const sized = ["Spray", "Eraser", "Stamp", "Heat", "Cool", "Explode"].includes(tool()) ? !placingHole() : REGION_TOOLS.includes(tool()) && !selection;
-  const centre = stroke && tool() === "Stamp" ? stroke.down : hover;
+  // During a drag the ring stays where the press was: that is what gets stamped, pushed or turned.
+  const centre = stroke && wide() ? stroke.down : hover;
   ring.hidden = !sized || !centre || !sim;
   if (ring.hidden) return;
   const radius = reach() / view.scale;

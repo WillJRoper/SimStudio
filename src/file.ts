@@ -12,8 +12,10 @@ export interface Saved {
   open: boolean;
   time: number;
   physics: Physics;
-  /** What the box stood for, when it was the user's choice. */
+  /** What the box stood for. */
   scale?: Scale;
+  /** The scene it began as, whose colour ranges suit it. */
+  scene?: string;
   state: Float32Array<ArrayBuffer>;
   particles: Float32Array<ArrayBuffer>;
 }
