@@ -134,18 +134,19 @@ fn give(@builtin(global_invocation_id) id: vec3u) {
     particles[slot(id.x)].fresh = p.fresh - burnt;
     // As an energy density in the cells it goes to.
     let energy = burnt * select(params.feedback, params.sinkFeedback, p.kind == 2.0) * params.n * params.n;
-    if (params.kick > 0.0) {
+    // Part may go as a push and the rest as heat, each source with its own split.
+    let pushed = select(params.kick, params.sinkKick, p.kind == 2.0) * energy;
+    if (pushed > 0.0) {
       // A quarter to each neighbour, pointing away.
       for (var side = 0; side < 4; side++) {
         let way = vec2i((1 - side % 2) * (1 - side), (side % 2) * (2 - side));
         let k = TRADE * cellIndex(home + way);
-        hand(k, 0.25 * PUSH * energy);
-        hand(k + 1u, 0.25 * PUSH * energy * f32(way.x));
-        hand(k + 2u, 0.25 * PUSH * energy * f32(way.y));
+        hand(k, 0.25 * PUSH * pushed);
+        hand(k + 1u, 0.25 * PUSH * pushed * f32(way.x));
+        hand(k + 2u, 0.25 * PUSH * pushed * f32(way.y));
       }
-    } else {
-      hand(TRADE * cellIndex(home), energy);
     }
+    if (energy > pushed) { hand(TRADE * cellIndex(home), energy - pushed); }
   }
 
   if (p.kind == 2.0) {

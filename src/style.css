@@ -1396,3 +1396,9 @@ kbd {
   paint-order: stroke;
   font-size: 12px;
 }
+
+.switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

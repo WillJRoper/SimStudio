@@ -3,7 +3,7 @@
  * Open the app with `?check` on the address to run them.
  */
 import type { Gpu } from "../gpu";
-import { GasSim, PLAIN, type Physics } from "./gas";
+import { GasSim, PLAIN } from "./gas";
 import { sampleAt } from "./riemann";
 import { PARTICLE_FLOATS } from "./gravity";
 import { disc, sample, SCENES, type Scene } from "./scenes";
@@ -146,9 +146,9 @@ async function energyDrift(sim: GasSim): Promise<CheckResult> {
 
 /**
  * Change in the mass of gas and particles together while a cloud collapses,
- * cools, and turns into stars or sinks that heat it. Fails if nothing formed.
+ * cools, and turns into stars that heat it. Fails if nothing formed.
  */
-async function starFormation(sim: GasSim, forming: Physics["forming"]): Promise<CheckResult> {
+async function starFormation(sim: GasSim): Promise<CheckResult> {
   const scene: Scene = {
     ...SCENES[0],
     gravity: 1,
@@ -166,7 +166,7 @@ async function starFormation(sim: GasSim, forming: Physics["forming"]): Promise<
     return { sum, formed: particles.length / PARTICLE_FLOATS };
   };
   sim.setState(sample(scene, N, N, N));
-  sim.setPhysics({ ...PLAIN, gamma: scene.gamma, gravity: true, cooling: true, forming, efficiency: 0.5, feedback: "heat" });
+  sim.setPhysics({ ...PLAIN, gamma: scene.gamma, gravity: true, cooling: true, forming: true, efficiency: 0.5, starHeat: true, starKick: true });
   const before = await mass();
   sim.runUntil(0.25);
   for (let i = 0; i < 12; i++) {
@@ -176,7 +176,7 @@ async function starFormation(sim: GasSim, forming: Physics["forming"]): Promise<
   }
   const after = await mass();
   const change = after.formed > 0 ? Math.abs(after.sum - before.sum) / before.sum : 1;
-  return result(`star formation: relative mass change with ${after.formed} ${forming} formed`, change, 1e-4);
+  return result(`star formation: relative mass change with ${after.formed} stars formed`, change, 1e-4);
 }
 
 /** Run every check on a square box of its own. */
@@ -189,8 +189,7 @@ export async function runChecks(gpu: Gpu): Promise<CheckResult[]> {
     await poisson(sim),
     await isolated(sim),
     await energyDrift(sim),
-    await starFormation(sim, "stars"),
-    await starFormation(sim, "sinks"),
+    await starFormation(sim),
   ];
   sim.destroy();
   return results;

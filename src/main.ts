@@ -225,13 +225,11 @@ try {
 
 /** The settings from a link that can be trusted: known ones, of the right kind, within what the solver can take. */
 function sound(given: Record<string, unknown>): Partial<Physics> {
-  const choices: Record<string, string[]> = { forming: ["nothing", "stars", "sinks"], feedback: ["off", "heat", "kick"] };
   const most: Record<string, [number, number]> = { gamma: [1.01, 3], strength: [0.01, 100], efficiency: [0.001, 1], reach: [1, 3] };
   const kept: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(given)) {
     const usual = PLAIN[key as keyof Physics];
     if (typeof value !== typeof usual || usual === undefined) continue;
-    if (typeof value === "string" && !choices[key]?.includes(value)) continue;
     if (typeof value === "number") {
       if (!(value > 0) || !Number.isFinite(value)) continue;
       const [low, high] = most[key] ?? [0, Infinity];
@@ -404,7 +402,11 @@ function openFile() {
       opened = true;
       $("scene").textContent = `scene:${file.name.replace(/\.simstudio$/, "")}`;
       box = { ...box, open: saved.open };
-      begin({ state: saved.state, particles: saved.particles, gamma: saved.physics.gamma, gravity: saved.physics.strength, open: saved.open }, saved.physics);
+      // Files from before feedback had four switches name one way for both sources, and say what gas turns into.
+      const old = saved.physics as unknown as Record<string, unknown>;
+      const [heat, kick] = [old.feedback === "heat", old.feedback === "kick"];
+      const settings: Physics = { ...PLAIN, ...sound(old), ...(heat || kick ? { starHeat: heat, holeHeat: heat, starKick: kick, holeKick: kick } : {}), forming: old.forming === true || old.forming === "stars" };
+      begin({ state: saved.state, particles: saved.particles, gamma: settings.gamma, gravity: settings.strength, open: saved.open }, settings);
       sim.restore(saved.state, saved.particles, saved.time);
       applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
       setScale(saved.scale ?? ownScale);

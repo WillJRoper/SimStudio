@@ -7,7 +7,7 @@ import { BORN_ROOM, common, Gravity, GRID_MULTIPLE, MAX_PARTICLES, PARTICLE_FLOA
 
 const WORKGROUP = 8;
 // Places in `Params`, counted in floats; see the shaders.
-const PARAMS_FLOATS = 28;
+const PARAMS_FLOATS = 32;
 const DT_PREV = 6;
 const GAMMA = 2;
 const T_END = 4;
@@ -32,16 +32,20 @@ export interface Physics {
   rate: number;
   /** Temperature at which cooling stops. */
   floor: number;
-  /** What dense gas that is flowing together turns into. */
-  forming: "nothing" | "stars" | "sinks";
+  /** Whether dense gas that is flowing together turns into stars. */
+  forming: boolean;
   /** Density above which it does. */
   dense: number;
   /** Share of that gas turned into stars each free-fall time. */
   efficiency: number;
   /** Mass of a new star. */
   starMass: number;
-  /** How new stars, and sinks as they grow, give energy back to the gas: as heat or as an outward push. */
-  feedback: "off" | "heat" | "kick";
+  /** How new stars give energy back to the gas: as heat, as an outward push, or half as each. */
+  starHeat: boolean;
+  starKick: boolean;
+  /** The same for black holes as they swallow gas. */
+  holeHeat: boolean;
+  holeKick: boolean;
   /** Energy given back per unit mass of new star. */
   energy: number;
   /** Energy given back per unit mass a sink swallows. */
@@ -65,11 +69,14 @@ export const PLAIN: Physics = {
   cooling: false,
   rate: 10,
   floor: 0.01,
-  forming: "nothing",
+  forming: false,
   dense: 10,
   efficiency: 0.1,
   starMass: 5e-5,
-  feedback: "off",
+  starHeat: false,
+  starKick: false,
+  holeHeat: false,
+  holeKick: false,
   energy: 20,
   sinkEnergy: 20,
   burn: 0.05,
@@ -323,20 +330,22 @@ export class GasSim {
   /** Switch physics on and off and set its strengths. `setState` leaves only gravity on. */
   setPhysics(physics: Physics) {
     const { device } = this.gpu;
-    const { strength, rate, floor, forming, dense, efficiency, starMass, feedback, energy } = physics;
-    const fed = feedback === "off" ? 0 : 1;
+    const { strength, rate, floor, forming, dense, efficiency, starMass, energy } = physics;
+    // With both ways on, half the energy goes each way.
+    const split = (heat: boolean, kick: boolean) => (kick ? (heat ? 0.5 : 1) : 0);
     device.queue.writeBuffer(this.params, GAMMA * 4, new Float32Array([physics.gamma]));
     device.queue.writeBuffer(this.params, GRAVITY * 4, new Float32Array([physics.gravity ? 4 * Math.PI * strength : 0]));
     device.queue.writeBuffer(
       this.params,
       COOLING * 4,
       new Float32Array([
-        physics.cooling ? rate : 0, floor, ["nothing", "stars", "sinks"].indexOf(forming), dense,
-        efficiency, starMass, fed * energy, feedback === "kick" ? 1 : 0,
-        physics.burn, physics.reach, physics.accretion ? physics.appetite : 0, fed * physics.sinkEnergy,
+        physics.cooling ? rate : 0, floor, forming ? 1 : 0, dense,
+        efficiency, starMass, physics.starHeat || physics.starKick ? energy : 0, split(physics.starHeat, physics.starKick),
+        physics.burn, physics.reach, physics.accretion ? physics.appetite : 0, physics.holeHeat || physics.holeKick ? physics.sinkEnergy : 0,
+        split(physics.holeHeat, physics.holeKick),
       ]),
     );
-    this.gravity.forming = forming !== "nothing";
+    this.gravity.forming = forming;
     this.writeLimits();
 
     if (physics.gravity && !this.physics.gravity) {

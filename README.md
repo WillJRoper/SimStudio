@@ -69,6 +69,6 @@ Move, velocity and spin act on a disc under the pointer when nothing is selected
 | gravity | self-gravity of gas and particles together; `strength` is the gravitational constant |
 | fluid | gas motion; off, the gas stays as it is and only its pull is felt. `stiffness` is the adiabatic index |
 | cooling | gas radiates heat, faster where dense, down to the `coldest` temperature |
-| stars | gas `above density` that is flowing together turns into stars of `star mass`, a `share` each free-fall time, or into sinks that go on swallowing gas. Needs gravity |
-| black holes | sinks and painted black holes swallow gas within `reach`, faster the heavier they are and the colder the gas; `appetite` scales the rate |
-| feedback | new stars, and black holes as they feed, give energy per unit mass back to the gas as heat or as an outward kick, over the time `given out over` |
+| stars | gas `above density` that is flowing together turns into stars of `star mass`, a `share` each free-fall time. Needs gravity |
+| black holes | painted black holes swallow gas within `reach`, faster the heavier they are and the colder the gas; `appetite` scales the rate |
+| feedback | new stars, and black holes as they feed, give energy per unit mass back to the gas; each has a heat and a kick switch, and both on splits it. It comes out over the time `given out over` |

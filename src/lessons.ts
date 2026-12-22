@@ -51,8 +51,8 @@ export const LESSONS: Lesson[] = [
       },
       { say: "Hot gas cannot make stars. Open physics > cooling and switch cooling on.", done: (now) => now.physics.cooling },
       {
-        say: "Now let cold, dense gas turn into stars: physics > stars, and press the switch until it reads forming:stars.",
-        done: (now) => now.physics.forming === "stars",
+        say: "Now let cold, dense gas turn into stars: physics > stars, and switch forming stars on.",
+        done: (now) => now.physics.forming,
       },
       {
         say: "Play until a tenth of the gas has become stars. The readouts panel shows the masses.",

@@ -163,19 +163,6 @@ fn chance(k: u32, salt: u32) -> f32 {
   return f32((x >> 22u) ^ x) / 4294967296.0;
 }
 
-// Whether no cell within two of `c` is denser, so that a clump makes one sink and not several.
-fn peak(c: vec2i) -> bool {
-  let here = textureLoad(src, c, 0).x;
-  for (var j = -2; j <= 2; j++) {
-    for (var i = -2; i <= 2; i++) {
-      let other = textureLoad(src, inGrid(c + vec2i(i, j)), 0).x;
-      // Equal neighbours give way to the one that comes first.
-      if (other > here || (other == here && (j < 0 || (j == 0 && i < 0)))) { return false; }
-    }
-  }
-  return true;
-}
-
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let c = vec2i(id.xy);
@@ -254,25 +241,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 
   // Dense gas that is flowing together turns into stars, a share each
-  // free-fall time and one star at a time by chance. Or it makes a sink, where
-  // it is the densest gas around, out of any sink's reach, and too cold to
-  // hold itself up: slower than an orbit round the gas within a sink's reach.
+  // free-fall time and one star at a time by chance.
   let converging = right.w.y - left.w.y + up.w.z - down.w.z < 0.0;
   if (params.forming > 0.0 && rho > params.dense && converging) {
     var made = 0.0;
-    if (params.forming == 1.0) {
-      let mass = min(params.starMass, 0.5 * rho * area);
-      if (chance(k, 0u) < params.efficiency * params.dt * sqrt(G * rho) * rho * area / mass) { made = mass; }
-    } else if (claim == 0.0 && g * (g - 1.0) * heat / rho < 2.0 * G * rho * PI * reach * reach && peak(c)) {
-      made = 0.5 * rho * area;
-    }
+    let mass = min(params.starMass, 0.5 * rho * area);
+    if (chance(k, 0u) < params.efficiency * params.dt * sqrt(G * rho) * rho * area / mass) { made = mass; }
     if (made > 0.0) {
       let s = atomicAdd(&tally.born, 1u);
       if (f32(s) >= params.bornLimit || params.count + f32(s) >= params.limit) {
         atomicSub(&tally.born, 1u); // no room
       } else {
         let at = (vec2f(c) + vec2f(chance(k, 1u), chance(k, 2u))) / params.n;
-        particles[POOL - 1u - s] = Particle(at, mom / rho, made, select(0.0, 2.0, params.forming == 2.0), made, 0.0);
+        particles[POOL - 1u - s] = Particle(at, mom / rho, made, 0.0, made, 0.0);
         let kept = 1.0 - made / (rho * area);
         rho *= kept;
         mom *= kept;

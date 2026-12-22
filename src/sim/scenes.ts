@@ -145,7 +145,7 @@ export const SCENES: Scene[] = [
     gravity: 1,
     open: true,
     logDensity: true,
-    physics: { cooling: true, forming: "stars", feedback: "heat" },
+    physics: { cooling: true, forming: true, starHeat: true },
     ranges: { density: [0.01, 100], temperature: [0, 2], speed: [0, 1.5] },
     at(x, y, box) {
       const size = 0.2 * Math.min(box.lx, box.ly);
