@@ -1232,3 +1232,73 @@ kbd {
     display: none;
   }
 }
+
+/* Tooltips: what a control does, as soon as the mouse is over it. */
+.tip {
+  position: fixed;
+  z-index: 20;
+  max-width: 30ch;
+  padding: 4px 8px;
+  border: 1px solid var(--ink);
+  background: var(--panel);
+  color: var(--mute);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.tip b {
+  color: var(--ink);
+}
+
+.tip kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+}
+
+/* The tour: a veil over the page, a ring round the part in question, and a box that speaks. */
+.tour-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+}
+
+.tour-ring {
+  position: fixed;
+  z-index: 11;
+  outline: 2px solid var(--coral);
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.55);
+  pointer-events: none;
+  transition: all 0.2s;
+}
+
+.tour {
+  position: fixed;
+  z-index: 12;
+  width: min(360px, calc(100vw - 16px));
+  padding: 14px 16px;
+  border: 1px solid var(--ink);
+}
+
+.tour p {
+  margin: 0 0 14px;
+  line-height: 1.5;
+}
+
+.tour-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tour-row span {
+  margin-left: auto;
+  color: var(--mute);
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-ring {
+    transition: none;
+  }
+}

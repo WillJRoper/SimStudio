@@ -18,6 +18,7 @@ import { LESSONS, reached, type Lesson } from "./lessons";
 import { phase, sums } from "./readouts";
 import { fillGas, fillParticles, flood, MATERIALS, PARTICLE_MASS, scatter, stamp, STAMPS, type Material, type Stamp } from "./tools";
 import { $, keyed, save, saved } from "./ui/dom";
+import { tooltips, tour, type Stop } from "./ui/guide";
 import { glyph } from "./ui/glyphs";
 import { menu } from "./ui/menu";
 import { layersPanel } from "./ui/layers";
@@ -94,9 +95,9 @@ icons.forEach((icon, i) => {
 // A phone has no room to spare, so there the colourbar starts hidden.
 let showColourbar = (saved("colourbar") ?? (PHONE ? "off" : "on")) !== "off";
 let showLayers = false;
-// A shared link names its scene after the #; otherwise the last scene used comes back.
+// A shared link names its scene after the #; otherwise it starts with an empty canvas.
 const linked = new URLSearchParams(location.hash.slice(1));
-let sceneIndex = Math.max(0, SCENES.findIndex((s) => s.name === (linked.get("scene") ?? saved("scene"))));
+let sceneIndex = Math.max(0, SCENES.findIndex((s) => s.name === (linked.get("scene") ?? "blank canvas")));
 /** Index into PRESETS, or -1 once the layers have been changed by hand. */
 let presetIndex = 0;
 const layers = startingLayers();
@@ -294,7 +295,6 @@ $("colourbar").onclick = (e) => {
 // ponytail: cycling through scenes stands in for the preset gallery.
 function pickScene(index: number) {
   sceneIndex = index;
-  save("scene", scene().name);
   loadScene();
 }
 menu($("scene"), () => SCENES.map((each, i) => ({ label: each.name, checked: i === sceneIndex && !opened, run: () => pickScene(i) })));
@@ -400,13 +400,24 @@ menu($("file"), () => [
   { label: "save picture", rule: true, run: () => (wantPicture = true) },
   { label: recorder ? "stop recording" : "record video", run: toggleVideo },
   { label: "copy link", rule: true, run: () => void copyLink() },
+  { label: "show the tour", rule: true, run: () => tour(TOUR) },
 ]);
 
-const WELCOME = `SimStudio is paint for simulations of the cosmos.
-
-Pick a material and a tool on the left and paint gas, stars, dark matter and black holes. Press play and gravity and gas dynamics take over, worked out with the methods astrophysicists use.
-
-scene has worked examples. physics switches processes on and off. The strip at the bottom is a tape: click it to go back.`;
+// The tour of the page. On a narrow screen the top bar's buttons are folded into the menu button.
+const TOUR: Stop[] = [
+  { say: "SimStudio is paint for simulations of the cosmos. Paint gas, stars, dark matter and black holes, press play, and gravity and gas dynamics take over, worked out with the methods astrophysicists use." },
+  { at: "#materials", say: "Start by picking what to paint with." },
+  { at: "#tool-grid", say: "Then pick a tool. Rest the mouse on one to see what it does and the key that picks it." },
+  { at: "#options", say: "The settings of the tool in hand show here: its size, how dense and how hot it paints." },
+  { at: "#canvas", say: "Paint on the canvas. The wheel or a pinch zooms, and holding space while dragging moves around." },
+  { at: "#play", say: "Press play and the physics takes over. When the clock slows, the computer is working harder: fast or hot gas needs smaller steps." },
+  { at: "#tape", say: "The tape keeps moments as time runs. Click a mark to go back to it; undo steps back over your edits." },
+  { at: "#scene, #menu", say: "scene has ready-made examples, from a shock tube to merging galaxies." },
+  { at: "#toggle-physics, #menu", say: "physics switches processes on and off: gravity, cooling, star formation, black holes and feedback." },
+  { at: "#toggle-layers, #menu", say: "layers and readouts change what is drawn and plot energy and mass over time." },
+  { at: "#lessons, #menu", say: "lessons walk through three experiments, a step at a time." },
+  { at: "#file", say: "file saves and opens your work, takes pictures and video, and brings this tour back." },
+];
 const KEY_HELP = `space  play or pause        .  step
 space + drag  pan           wheel or pinch  zoom
 ctrl or cmd + z  undo       escape  drop the selection
@@ -453,7 +464,7 @@ function showLesson() {
 menu($("lessons"), () => LESSONS.map((each) => ({ label: each.name, checked: each === lesson, run: () => startLesson(each) })));
 
 menu($("help"), () => [
-  { label: "welcome", run: () => void ask(WELCOME, "begin", "") },
+  { label: "tour", run: () => tour(TOUR) },
   { label: "keys", run: () => void ask(KEY_HELP, "close", "") },
 ]);
 
@@ -1382,15 +1393,17 @@ if (new URLSearchParams(location.search).has("kiosk")) {
       pickScene(SCENES.findIndex((each) => each.name === "halo merger"));
       playing = true;
       applyPlayback();
-      void ask(WELCOME, "begin", "");
+      tour(TOUR);
     }, 120000);
   };
   for (const event of ["pointerdown", "keydown", "wheel"]) addEventListener(event, wake, { passive: true });
   wake();
 }
 
-// First visit: say what this is.
+tooltips();
+
+// First visit: show round the page.
 if (!saved("welcomed") && !location.search.includes("check")) {
   save("welcomed", "yes");
-  void ask(WELCOME, "begin", "");
+  tour(TOUR);
 }

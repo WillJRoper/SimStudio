@@ -29,13 +29,13 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | File | `file` menu: `new` (blank canvas), `open…` and `save` (a `.simstudio` file holding everything), `save picture` (PNG), `record video`, `copy link` (the scene and physics settings, not the paint) |
 | What is shown | `view:` menu picks a preset, the colourbar and the theme; `layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range |
 | Readouts | `readouts` opens plots of energy and mass over time and of gas temperature against density, drawn from the tape |
-| Help | `help` menu: welcome text and the keys |
+| Help | Hover over any control for a tooltip. A tour of the page runs on the first visit; `help` and `file` bring it back. `help` also lists the keys |
 
 ## Lessons, kiosk, deploying
 
 The `lessons` menu starts a guided lesson: a scene and a checklist that ticks itself off as each step is done. Lessons are data in `src/lessons.ts`.
 
-Add `?kiosk` to the address for a stand: the file menu is hidden, and after two idle minutes the app returns to a running scene and the welcome.
+Add `?kiosk` to the address for a stand: the file menu is hidden, and after two idle minutes the app returns to a running scene and the tour.
 
 `npm run build` writes a static site to `dist/` that runs from any folder of any static host. `.github/workflows/pages.yml` publishes it to GitHub Pages on each push to `main`, once Pages is set to deploy from Actions in the repository settings.
 
