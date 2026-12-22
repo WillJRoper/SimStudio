@@ -65,7 +65,7 @@ const PROCESSES: Process[] = [
     sliders: [
       { label: "above density", min: 0.1, max: 1000, key: "dense", kind: "density" },
       { label: "share per collapse", min: 0.01, max: 1, key: "efficiency", hard: [0.001, 1] },
-      { label: "star mass", min: 1e-5, max: 1e-3, key: "starMass", kind: "mass", hard: [1e-6, 0.1] },
+      { label: "largest star", min: 1e-5, max: 1e-3, key: "starMass", kind: "mass", hard: [1e-6, 0.1] },
     ],
     idle: (now) => (!now.gravity ? "Doing nothing: it needs gravity, which is off." : ""),
   },

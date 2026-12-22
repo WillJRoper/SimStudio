@@ -24,10 +24,10 @@ const roll = (expected: number) => Math.floor(expected + Math.random());
 
 /**
  * Particles at rest scattered evenly under a stroke from `a` to `b`, `mass` in
- * total. More than `most` of them would be needed: they are made heavier instead.
+ * total, each of mass `grain`. More than `most` of them would be needed: they are made heavier instead.
  */
-export function scatter(a: Point, b: Point, radius: number, mass: number, material: Material, most = Infinity): Row[] {
-  const each = Math.max(PARTICLE_MASS, mass / Math.max(most, 1e-9));
+export function scatter(a: Point, b: Point, radius: number, mass: number, material: Material, most = Infinity, grain = PARTICLE_MASS): Row[] {
+  const each = Math.max(grain, mass / Math.max(most, 1e-9));
   return Array.from({ length: roll(mass / each) }, () => {
     const along = Math.random();
     const r = radius * Math.sqrt(Math.random());
@@ -78,9 +78,9 @@ export function fillGas(state: Float32Array, cells: number[], density: number, t
  * Particles at rest spread evenly through cells, to a surface density. A fill
  * that would take more than a stamp's worth gets heavier particles instead.
  */
-export function fillParticles(cells: number[], nx: number, cellsPerUnit: number, density: number, material: Material): Row[] {
+export function fillParticles(cells: number[], nx: number, cellsPerUnit: number, density: number, material: Material, grain = PARTICLE_MASS): Row[] {
   const whole = (cells.length * density) / cellsPerUnit ** 2;
-  const count = Math.min(STAMP_LIMIT, roll(whole / PARTICLE_MASS));
+  const count = Math.min(STAMP_LIMIT, roll(whole / grain));
   return Array.from({ length: count }, () => {
     const cell = cells[Math.floor(Math.random() * cells.length)];
     return [((cell % nx) + Math.random()) / cellsPerUnit, (Math.floor(cell / nx) + Math.random()) / cellsPerUnit, 0, 0, whole / count, kindOf(material)];
@@ -92,10 +92,10 @@ export function fillParticles(cells: number[], nx: number, cellsPerUnit: number,
  * the random motion or spin that holds it up under gravity of strength `gravity`.
  * A disc turns anticlockwise unless `clockwise`.
  */
-export function stamp(what: Exclude<Stamp, "gas cloud">, centre: Point, radius: number, density: number, gravity: number, clockwise = false): Row[] {
+export function stamp(what: Exclude<Stamp, "gas cloud">, centre: Point, radius: number, density: number, gravity: number, clockwise = false, grain = PARTICLE_MASS): Row[] {
   const a = radius / 3;
   const whole = density * Math.PI * a * a;
-  const count = Math.max(1, Math.min(STAMP_LIMIT, Math.round((KEPT * whole) / PARTICLE_MASS)));
+  const count = Math.max(1, Math.min(STAMP_LIMIT, Math.round((KEPT * whole) / grain)));
   const spread = Math.sqrt((gravity * whole) / 2);
   return clump(centre[0], centre[1], a, count, spread, what === "disc galaxy" ? 0.9 : 0).map(([x, y, vx, vy]) => [
     x, y, clockwise ? -vx : vx, clockwise ? -vy : vy, (KEPT * whole) / count, what === "dark halo" ? 1 : 0,

@@ -767,7 +767,7 @@ type Point = [number, number];
 const SWATCHES = [...MATERIALS, "black hole"] as const;
 let material: (typeof SWATCHES)[number] = "gas";
 // The starting temperature is cool enough that painted gas neither bursts apart nor drops straight in.
-const options = { size: 8, density: 3, temperature: 0.05, mass: 0.02, push: 1, power: 1, warmth: 20, width: 1.5, stamp: "disc galaxy" as Stamp };
+const options = { size: 8, density: 3, temperature: 0.05, mass: 0.02, grain: PARTICLE_MASS, push: 1, power: 1, warmth: 20, width: 1.5, stamp: "disc galaxy" as Stamp };
 // Gas and particles are worth painting at very different densities, so each
 // material remembers its own and `options.density` follows the one in hand.
 const densities: Record<Material, number> = { gas: 3, stars: 100, "dark matter": 100 };
@@ -790,12 +790,13 @@ const gasPainted = () => painted() === "gas";
 
 // Sliders run on a log scale between their ends.
 // `kind` is the quantity a setting is, when it has units; `hard` is how far a typed value may go.
-const SLIDERS: { key: "size" | "density" | "temperature" | "mass" | "push" | "power" | "warmth" | "width"; label: string; min: number; max: number; hard: readonly [number, number]; kind?: Kind; tools: string[] }[] = [
+const SLIDERS: { key: "size" | "density" | "temperature" | "mass" | "grain" | "push" | "power" | "warmth" | "width"; label: string; min: number; max: number; hard: readonly [number, number]; kind?: Kind; tools: string[] }[] = [
   { key: "size", label: "size", min: 1, max: 64, hard: [1, 128], kind: "length", tools: ["Spray", "Eraser", "Stamp", "Move", "Velocity", "Spin", "Temperature", "Stir", "Explode"] },
   { key: "width", label: "width", min: 1, max: 32, hard: [1, 64], kind: "length", tools: ["Pencil"] },
   { key: "density", label: "density", min: 0.01, max: 300, hard: [1e-4, 3000], kind: "density", tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "temperature", label: "temperature", min: 0.01, max: 10, hard: [1e-4, 1000], kind: "temperature", tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "mass", label: "mass", min: 0.001, max: 1, hard: [1e-5, 100], kind: "mass", tools: ["Pencil", "Spray", "Bucket"] },
+  { key: "grain", label: "particle mass", min: 5e-6, max: 5e-3, hard: [5e-6, 1], kind: "mass", tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "push", label: "push", min: 0.1, max: 10, hard: [0.01, 100], tools: ["Velocity", "Spin", "Stamp"] },
   // Beyond these the gas is too hot for the clock to keep moving.
   { key: "power", label: "power", min: 0.1, max: 10, hard: [0.01, 30], tools: ["Stir", "Explode"] },
@@ -805,7 +806,9 @@ const SLIDERS: { key: "size" | "density" | "temperature" | "mass" | "push" | "po
 /** What the eraser takes away. */
 const REMOVES = ["everything", "gas", "particles"] as const;
 const TURNS = ["anticlockwise", "clockwise"] as const;
-const choices = { removes: "everything" as (typeof REMOVES)[number], turns: "anticlockwise" as (typeof TURNS)[number] };
+/** Whether a round gas brush fades towards its rim or is full strength right to it. */
+const EDGES = ["soft", "hard"] as const;
+const choices = { removes: "everything" as (typeof REMOVES)[number], turns: "anticlockwise" as (typeof TURNS)[number], edge: "soft" as (typeof EDGES)[number] };
 
 const optionRows: { show(): void }[] = [];
 {
@@ -874,9 +877,11 @@ const optionRows: { show(): void }[] = [];
         // mass and no temperature, so those settings are only for gas.
         if (slider.key === "mass") shown &&= placingHole();
         else if (placingHole()) shown = false;
+        // Gas has no particles to weigh.
+        else if (slider.key === "grain") shown &&= !gasPainted();
         // With a selection, the tools that act on a region act on it, not on a disc.
         else if (slider.key === "size" && REGION_TOOLS.includes(tool())) shown &&= !selection;
-        else if (slider.key === "temperature" || (slider.key === "density" && tool() === "Pencil")) shown &&= gasPainted();
+        else if (slider.key === "temperature") shown &&= gasPainted();
         row.hidden = !shown;
         show();
       },
@@ -901,6 +906,7 @@ const optionRows: { show(): void }[] = [];
   };
   choice("removes", REMOVES, () => tool() === "Eraser");
   choice("turns", TURNS, () => tool() === "Stamp" && options.stamp === "disc galaxy");
+  choice("edge", EDGES, () => ["Temperature", "Stir"].includes(tool()) || (["Pencil", "Spray"].includes(tool()) && material === "gas"));
 }
 
 /** One line on what the tool in hand does with the material in hand. */
@@ -1066,7 +1072,7 @@ async function fill(at: Point) {
       sim!.writeState(state);
       reveal("gas");
     } else {
-      await put(fillParticles(cells, sim!.nx, sim!.cellsPerUnit, options.density, painted()));
+      await put(fillParticles(cells, sim!.nx, sim!.cellsPerUnit, options.density, painted(), options.grain));
     }
   } finally {
     busy = false;
@@ -1385,7 +1391,7 @@ function finishStroke() {
       const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
       if (thrown) void edit((state) => kick(state, new Float32Array(0), grid, disc(from, radius), () => [vx, vy]));
     } else {
-      const rows = stamp(options.stamp, origin, radius, options.density, physics.gravity ? physics.strength : 0, choices.turns === "anticlockwise");
+      const rows = stamp(options.stamp, origin, radius, options.density, physics.gravity ? physics.strength : 0, choices.turns === "anticlockwise", options.grain);
       void put(rows.map(([x, y, u, v, ...rest]) => [x, y, u + vx, v + vy, ...rest]));
     }
   }
@@ -1402,6 +1408,8 @@ function finishStroke() {
 
 /** Most particles the spray lays down in a second; a denser spray gets heavier ones. */
 const SPRAY_MOST = 6000;
+/** Most particles the pencil lays down in one move of the pointer. */
+const PENCIL_MOST = 500;
 /** How many times a second the spray lays down its chosen density. */
 const SPRAY_RATE = 4;
 
@@ -1421,7 +1429,7 @@ function paintStroke(seconds: number) {
   const to = unwrapped(stroke!.at);
   stroke!.from = to;
   const radius = options.size * cell();
-  const brush = { a: from, b: to, radius, density: options.density, temperature: options.temperature };
+  const brush = { a: from, b: to, radius, density: options.density, temperature: options.temperature, hard: choices.edge === "hard" };
 
   if (tool() === "Temperature") {
     sim!.paint({ ...brush, mode: "warm", density: WARM_RATE * seconds, temperature: options.warmth });
@@ -1436,19 +1444,14 @@ function paintStroke(seconds: number) {
     else sim!.paint({ ...brush, mode: "set", radius: options.width * cell() });
     reveal("gas");
   } else if (tool() === "Spray") {
-    void put(scatter(from, to, radius, options.density * Math.PI * radius ** 2 * seconds * SPRAY_RATE, painted(), SPRAY_MOST * seconds));
+    void put(scatter(from, to, radius, options.density * Math.PI * radius ** 2 * seconds * SPRAY_RATE, painted(), SPRAY_MOST * seconds, options.grain));
   } else {
-    // The pencil places single particles, a cell and a half apart along the stroke, and as far apart across its width.
-    const gap = 1.5 * cell();
-    const dots: Point[] = stroke!.placed ? [] : [from];
-    let last = stroke!.placed ?? from;
-    for (let left = Math.hypot(to[0] - last[0], to[1] - last[1]); left >= gap; left -= gap) {
-      last = [last[0] + ((to[0] - last[0]) * gap) / left, last[1] + ((to[1] - last[1]) * gap) / left];
-      dots.push(last);
-    }
-    stroke!.placed = last;
-    const across = Math.max(1, Math.round((2 * options.width) / 1.5 - 1));
-    void put(dots.flatMap((dot) => scatter(dot, dot, across > 1 ? options.width * cell() : 0, across * PARTICLE_MASS, painted())));
+    // The pencil lays particles along the stroke at the chosen density, across its width.
+    const half = options.width * cell();
+    // The first touch leaves a dab, so a click alone places something.
+    const area = 2 * half * Math.hypot(to[0] - from[0], to[1] - from[1]) + (stroke!.placed ? 0 : Math.PI * half ** 2);
+    stroke!.placed = to;
+    void put(scatter(from, to, half, options.density * area, painted(), PENCIL_MOST, options.grain));
   }
 }
 

@@ -96,6 +96,8 @@ export interface Brush {
   density: number;
   /** Pressure over density of painted gas, or the temperature warm brings gas to. */
   temperature: number;
+  /** Full strength right to the edge, where a soft brush fades over its outer half. */
+  hard?: boolean;
 }
 const BRUSH_MODES = ["add", "set", "erase", "cloud", "warm", "stir"];
 
@@ -245,7 +247,7 @@ export class GasSim {
     });
 
     // Painting reads one texture and writes the other, with the brush as its extra input.
-    this.brush = device.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.brush = device.createBuffer({ size: 40, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const paint = device.createShaderModule({ code: common + paintShader });
     this.paintPipeline = device.createComputePipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [paintLayout] }),
@@ -418,7 +420,7 @@ export class GasSim {
     device.queue.writeBuffer(
       this.brush,
       0,
-      new Float32Array([...brush.a, ...brush.b, brush.radius, BRUSH_MODES.indexOf(brush.mode), brush.density, brush.temperature]),
+      new Float32Array([...brush.a, ...brush.b, brush.radius, BRUSH_MODES.indexOf(brush.mode), brush.density, brush.temperature, brush.hard ? 1 : 0]),
     );
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginComputePass();

@@ -7,6 +7,7 @@ struct Brush {
   mode: f32,        // 0 add gas, 1 set gas, 2 erase, 3 add a cloud centred on a, 4 warm or chill, 5 stir
   density: f32,     // added at the centre (0, 3) or set (1); how far 4 goes towards its temperature; speed 5 adds
   temperature: f32, // pressure over density of painted gas, or that 4 brings the gas to
+  hard: f32,        // above zero the brush is full strength right to its edge
 };
 
 @group(0) @binding(0) var<storage, read> params: Params;
@@ -39,8 +40,8 @@ fn gas(@builtin(global_invocation_id) id: vec3u) {
   let c = vec2i(id.xy);
   var u = textureLoad(src, c, 0);
   let d = reach((vec2f(id.xy) + 0.5) / params.n);
-  // Full strength out to half the radius, fading to nothing at the edge.
-  let soft = 1.0 - smoothstep(0.5 * brush.radius, brush.radius, d);
+  // Full strength out to half the radius, fading to nothing at the edge; a hard brush fades over its last hundredth.
+  let soft = 1.0 - smoothstep(select(0.5, 0.99, brush.hard > 0.0) * brush.radius, brush.radius, d);
 
   if (soft > 0.0) {
     let rho = max(u.x, RHO_FLOOR);

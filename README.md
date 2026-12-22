@@ -26,7 +26,7 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Tool, material, options | tool column: material list (gas, stars, dark matter, black hole), then the tool grid, then the chosen tool's hint and settings |
 | Typed values | The number beside any slider can be typed over, and may go past the slider's ends |
 | Physics | `physics` opens the panel: switch each process and set its strength |
-| Scene | `scene:` menu, top right |
+| Scene | `scene:` menu in the top bar |
 | Scale | `scale` says what the box stands for: a planetary system, a star-forming cloud, a galaxy, a galaxy cluster, or a typed width and mass. Lengths, masses, times and temperatures then read in real units; the solver is unchanged. Built-in scenes come with their own scale; a blank canvas takes yours |
 | File | `file` menu: `new` (blank canvas), `open…` and `save` (a `.simstudio` file holding everything), `save picture` (PNG), `record video`, `copy link` (the scene, physics settings and scale, not the paint) |
 | What is shown | `layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range (stars can be coloured by `age`, counted from when they formed; painted stars count from the start); the colourbars run along the bottom of the canvas, and clicking one opens the panel. Hiding them and the theme are under `help` |
@@ -50,7 +50,8 @@ Add `?kiosk` to the address for a stand: the file menu is hidden, and after two 
 | bucket | fills the region of similar gas density around the click |
 | eraser | clears the gas and removes particles under the brush; `removes` narrows it to one or the other |
 | eyedropper | takes the gas density and temperature under the click as the paint |
-| stamp | drops a gas cloud, star cluster, disc galaxy or dark halo; click to drop one, drag to throw it |
+| stamp | drops a gas cloud, star cluster, disc galaxy or dark halo; click to drop one, drag to throw it, `push` scaling the speed shown beside the arrow |
+| options | stars and dark matter take a `particle mass`: lighter means more particles for the same density. Round gas brushes take an `edge`, soft (fading over the outer half) or hard |
 | lasso, box select | select a region; a click lets it go, as does escape |
 | move | carries the selection elsewhere, leaving thin gas behind |
 | velocity | sends the selection the way of the drag, faster the longer it is |
@@ -70,6 +71,6 @@ Move, velocity and spin act on a disc under the pointer when nothing is selected
 | gravity | self-gravity of gas and particles together; `strength` is the gravitational constant |
 | gas motion | gas motion; off, the gas stays as it is and only its pull is felt. `stiffness` is the adiabatic index |
 | cooling | gas radiates heat, faster where dense, down to the `coldest` temperature |
-| star formation | gas `above density` that is flowing together and too cold to hold itself up across four cells turns into stars of `star mass`, a `share` each free-fall time. Needs gravity, and in practice cooling |
+| star formation | gas `above density` that is flowing together and too cold to hold itself up across four cells turns into stars no heavier than `largest star` or half the gas in their cell, a `share` each free-fall time. Needs gravity, and in practice cooling |
 | black holes feeding | painted black holes swallow gas within `reach`, faster the heavier they are and the colder the gas; `appetite` scales the rate. Two black holes whose reaches touch merge into one, whether or not they are feeding |
 | feedback | new stars, and black holes as they feed, give energy per unit mass back to the gas, set as the speed it would give that mass; each has a heat and a kick switch, and both on splits it. It comes out over the time `given out over` |
