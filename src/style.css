@@ -1424,3 +1424,98 @@ kbd {
     display: none;
   }
 }
+
+/* The physics panel: a list of processes, each with its switch, opening to its settings. */
+.process {
+  border-top: 1px solid var(--rule, color-mix(in srgb, var(--ink) 25%, transparent));
+}
+
+.process:first-of-type {
+  border-top: 0;
+}
+
+.process-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.process-name {
+  flex: 1;
+  text-align: left;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ink);
+}
+
+.process-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 0 10px 2ch;
+}
+
+.process-body[hidden] {
+  display: none;
+}
+
+.process-body p {
+  margin: 0;
+  color: var(--mute);
+}
+
+.process-body p.idle {
+  color: var(--coral);
+}
+
+.part {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.part span {
+  flex: 1;
+}
+
+.part label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A switch says which way it is: filled for on, a dim outline for off. */
+.switch {
+  width: 5ch;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+.switch[aria-checked="true"] {
+  background: var(--ink);
+  color: var(--panel);
+  opacity: 1;
+}
+
+.switch:hover {
+  opacity: 1;
+}
+
+@media (max-width: 900px), (max-height: 480px) {
+  .process-body p:not(.idle) {
+    display: none;
+  }
+}
+
+.colourbar {
+  cursor: pointer;
+}

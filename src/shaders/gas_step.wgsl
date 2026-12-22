@@ -240,10 +240,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  // Dense gas that is flowing together turns into stars, a share each
-  // free-fall time and one star at a time by chance.
+  // Gas that is dense, flowing together and too cold to hold itself up turns
+  // into stars, a share each free-fall time and one star at a time by chance.
+  // Too cold means its own gravity beats its pressure across a few cells:
+  // in a sheet, sound speed squared under G times density times that length.
   let converging = right.w.y - left.w.y + up.w.z - down.w.z < 0.0;
-  if (params.forming > 0.0 && rho > params.dense && converging) {
+  let cold = g * (g - 1.0) * heat / rho < G * rho * JEANS_CELLS / params.n;
+  if (params.forming > 0.0 && rho > params.dense && converging && cold) {
     var made = 0.0;
     let mass = min(params.starMass, 0.5 * rho * area);
     if (chance(k, 0u) < params.efficiency * params.dt * sqrt(G * rho) * rho * area / mass) { made = mass; }

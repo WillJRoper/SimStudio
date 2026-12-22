@@ -342,10 +342,11 @@ function toggleColourbar() {
   showLayerState();
 }
 
-// Clicking a colourbar's map name steps that layer to the next colour map.
+// Clicking a colourbar's map name steps that layer to the next colour map; the rest of it opens the layers panel.
 $("colourbar").onclick = (e) => {
   const component = (e.target as HTMLElement).dataset.component as Component | undefined;
-  if (!component) return;
+  // Anywhere else on a colourbar opens the layers panel, where it can be changed.
+  if (!component) return void (showLayers || togglePanel("layers"));
   const layer = layers[component];
   layer.map = MAP_NAMES[(MAP_NAMES.indexOf(layer.map) + 1) % MAP_NAMES.length];
   showLayerState();
@@ -480,7 +481,7 @@ const TOUR: Stop[] = [
   { at: "#play", say: "Press play and the physics takes over. When the clock slows, the computer is working harder: fast or hot gas needs smaller steps." },
   { at: "#tape", say: "The tape keeps moments as time runs. Click a mark to go back to it; undo steps back over your edits." },
   { at: "#scene, #menu", say: "scene has ready-made examples, from a shock tube to merging galaxies." },
-  { at: "#toggle-physics, #menu", say: "physics switches processes on and off: gravity, cooling, star formation, black holes and feedback." },
+  { at: "#toggle-physics, #menu", say: "physics lists the processes at work, each with an on/off switch: gravity, cooling, star formation, black holes and feedback. Click a name for its settings." },
   { at: "#toggle-scale, #menu", say: "scale says what the box stands for, from a planetary system to a cluster of galaxies, so sizes, masses and times read in real units." },
   { at: "#toggle-layers, #menu", say: "layers and readouts change what is drawn and plot energy and mass over time." },
   ...(import.meta.env.DEV ? [{ at: "#lessons, #menu", say: "lessons walk through three experiments, a step at a time." }] : []),

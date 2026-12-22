@@ -36,7 +36,7 @@ export const LESSONS: Lesson[] = [
         done: (now) => now.time > 1,
       },
       {
-        say: "Click the left end of the tape to go back to the start. Then open physics > gravity, double the strength, and play again: a harder pull, a tighter pass.",
+        say: "Click the left end of the tape to go back to the start. Then open physics, click gravity, double its strength, and play again: a harder pull, a tighter pass.",
         // A slider set to read 2 may sit a hair under it.
         done: (now) => now.physics.strength >= 1.9 && now.time > 0.3,
       },
@@ -50,9 +50,9 @@ export const LESSONS: Lesson[] = [
         say: "This cloud of gas is falling in under its own gravity. Press play: as it is squeezed it heats up, and the heat holds it up.",
         done: (now) => now.time > 0.05,
       },
-      { say: "Hot gas cannot make stars. Open physics > cooling and switch cooling on.", done: (now) => now.physics.cooling },
+      { say: "Hot gas cannot make stars. Open physics and switch cooling on.", done: (now) => now.physics.cooling },
       {
-        say: "Now let cold, dense gas turn into stars: physics > stars, and switch forming stars on.",
+        say: "Now let cold, dense gas turn into stars: open physics and switch star formation on.",
         done: (now) => now.physics.forming,
       },
       {

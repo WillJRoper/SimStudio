@@ -63,13 +63,13 @@ Move, velocity and spin act on a disc under the pointer when nothing is selected
 
 ## Physics
 
-`physics` opens a panel with one tab per process; a dot marks those switched on. Each has a switch and sliders, and a value can be typed in place of dragging. Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` starts with cooling, star formation and feedback on.
+`physics` opens a list of the processes, each with an on/off switch. Clicking a name opens its sliders, and a value can be typed in place of dragging. A process that can do nothing as things stand (star formation without gravity, say) says so. Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` starts with cooling, star formation and feedback on.
 
 | Tab | Does |
 |---|---|
 | gravity | self-gravity of gas and particles together; `strength` is the gravitational constant |
-| fluid | gas motion; off, the gas stays as it is and only its pull is felt. `stiffness` is the adiabatic index |
+| gas motion | gas motion; off, the gas stays as it is and only its pull is felt. `stiffness` is the adiabatic index |
 | cooling | gas radiates heat, faster where dense, down to the `coldest` temperature |
-| stars | gas `above density` that is flowing together turns into stars of `star mass`, a `share` each free-fall time. Needs gravity |
-| black holes | painted black holes swallow gas within `reach`, faster the heavier they are and the colder the gas; `appetite` scales the rate |
-| feedback | new stars, and black holes as they feed, give energy per unit mass back to the gas; each has a heat and a kick switch, and both on splits it. It comes out over the time `given out over` |
+| star formation | gas `above density` that is flowing together and too cold to hold itself up across four cells turns into stars of `star mass`, a `share` each free-fall time. Needs gravity, and in practice cooling |
+| black holes feeding | painted black holes swallow gas within `reach`, faster the heavier they are and the colder the gas; `appetite` scales the rate |
+| feedback | new stars, and black holes as they feed, give energy per unit mass back to the gas, set as the speed it would give that mass; each has a heat and a kick switch, and both on splits it. It comes out over the time `given out over` |

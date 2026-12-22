@@ -58,6 +58,8 @@ const TRADE = 6u;
 const PUSH = 0.1;
 // Feedback heats or pushes gas no further than this temperature, or the time step would collapse.
 const HOT = 20.0;
+// Gas makes stars when it cannot hold itself up across this many cells.
+const JEANS_CELLS = 4.0;
 
 // Painted particles fill the pool from the bottom; those the gas makes fill it from the top.
 fn slot(i: u32) -> u32 {
