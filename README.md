@@ -48,7 +48,7 @@ Add `?kiosk` to the address for a stand: the file menu is hidden, and after two 
 | bucket | fills the region of similar gas density around the click |
 | eraser | clears the gas and removes particles under the brush; `removes` narrows it to one or the other |
 | eyedropper | takes the gas density and temperature under the click as the paint |
-| stamp | drops a gas cloud, star cluster, disc galaxy or dark halo; click for the set size, drag for another |
+| stamp | drops a gas cloud, star cluster, disc galaxy or dark halo; click to drop one, drag to throw it |
 | lasso, box select | select a region; a click lets it go, as does escape |
 | move | carries the selection elsewhere, leaving thin gas behind |
 | velocity | sends the selection the way of the drag, faster the longer it is |

@@ -17,7 +17,7 @@ import { spare, type Moment } from "./history";
 import { LESSONS, reached, type Lesson } from "./lessons";
 import { phase, sums } from "./readouts";
 import { fillGas, fillParticles, flood, MATERIALS, PARTICLE_MASS, scatter, stamp, STAMPS, type Material, type Stamp } from "./tools";
-import { $, save, saved } from "./ui/dom";
+import { $, keyed, save, saved } from "./ui/dom";
 import { glyph } from "./ui/glyphs";
 import { menu } from "./ui/menu";
 import { layersPanel } from "./ui/layers";
@@ -474,13 +474,13 @@ let speed = 1;
 
 function applyPlayback() {
   $("play").textContent = playing ? "pause" : "play";
-  $("speed").textContent = `x${speed}`;
+  $("speed").innerHTML = keyed("speed", `×${speed}`);
 }
 
 function showTime() {
   // The time step is shown too: when it shrinks, the clock crawls, and this says why.
-  $("status-time").textContent = `t = ${(sim?.time ?? 0).toFixed(3)}`;
-  $("status-step").textContent = sim?.dt ? `Δt = ${sim.dt.toExponential(1)}` : "";
+  $("status-time").innerHTML = keyed("t", (sim?.time ?? 0).toFixed(3));
+  $("status-step").innerHTML = sim?.dt ? keyed("Δt", sim.dt.toExponential(1)) : "";
   // Far below a quiet scene's step, something is very fast or very hot.
   $("status-step").classList.toggle("warn", (sim?.dt ?? 1) < SMALL_STEP);
   showTape();
@@ -598,7 +598,7 @@ canvas.addEventListener("pointerdown", (e) => {
 canvas.addEventListener("pointermove", (e) => {
   const now = local(e);
   const [wx, wy] = screenToWorld(view, now[0], now[1], canvas.clientWidth, canvas.clientHeight, box);
-  $("status-xy").textContent = `x ${wx.toFixed(3)}  y ${wy.toFixed(3)}`;
+  $("status-xy").innerHTML = `${keyed("x", wx.toFixed(3))} ${keyed("y", wy.toFixed(3))}`;
 
   hover = now;
   if (stroke) stroke.at = now;
@@ -648,7 +648,7 @@ const painted = (): Material => (tool() === "Stamp" ? STAMP_MATERIAL[options.sta
 const placingHole = () => material === "black hole" && ["Pencil", "Spray", "Bucket"].includes(tool());
 
 /** A press on the canvas in progress, for the tools that work by dragging. */
-let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null; path: Point[] } | null = null;
+let stroke: { from: Point; at: Point; down: Point; origin: Point; placed: Point | null; path: Point[]; kept: Promise<void>; over?: boolean } | null = null;
 /** The selected region's outline, in world coordinates that do not wrap; null when nothing is selected. */
 let selection: Point[] | null = null;
 /** Where the pointer is over the canvas, in CSS pixels. */
@@ -666,7 +666,7 @@ const SLIDERS = [
   { key: "density", label: "density", min: 0.01, max: 300, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "temperature", label: "temperature", min: 0.01, max: 10, tools: ["Pencil", "Spray", "Bucket", "Stamp"] },
   { key: "mass", label: "mass", min: 0.001, max: 1, tools: ["Pencil", "Spray", "Bucket"] },
-  { key: "push", label: "push", min: 0.1, max: 10, tools: ["Velocity", "Spin"] },
+  { key: "push", label: "push", min: 0.1, max: 10, tools: ["Velocity", "Spin", "Stamp"] },
   { key: "power", label: "power", min: 0.1, max: 10, tools: ["Heat", "Cool", "Explode"] },
 ] as const;
 
@@ -751,7 +751,7 @@ const optionRows: { show(): void }[] = [];
     optionRows.push({
       show() {
         button.hidden = !shown();
-        button.textContent = `${key}:${choices[key]}`;
+        button.innerHTML = keyed(key, choices[key]);
       },
     });
   };
@@ -775,7 +775,7 @@ function hint(): string {
     case "Eyedropper":
       return "click gas to paint with its density and temperature";
     case "Stamp":
-      return "click to drop one, or drag to set its size";
+      return "click to drop one, or drag to throw it";
     case "Lasso":
       return "draw round a region to select it; click to let go";
     case "Box select":
@@ -824,7 +824,7 @@ function note(text: string) {
 
 function showCount() {
   const count = sim!.particleCount;
-  $("status-grid").textContent = `${sim!.nx} × ${sim!.ny}${count ? `  ${count} particles` : ""}`;
+  $("status-grid").innerHTML = keyed("grid", `${sim!.nx}×${sim!.ny}`) + (count ? ` ${keyed("n", count)}` : "");
 }
 
 /** Put a yes-or-no question to the user in a dialog over the canvas. */
@@ -1049,6 +1049,8 @@ function showTape() {
   });
   tapeHead.style.left = along(now);
   const tape = $("tape");
+  // Behind the newest moment kept, this is a replay of what was already seen.
+  tape.classList.toggle("back", now < (moments.at(-1)?.time ?? 0));
   if (tape.children.length !== shown.length + 1 || shown.some((mark, i) => tape.children[i] !== mark)) tape.replaceChildren(...shown, tapeHead);
   $<HTMLButtonElement>("undo").disabled = !moments.some((moment) => moment.edit);
   $<HTMLButtonElement>("redo").disabled = undone.length === 0;
@@ -1065,14 +1067,11 @@ function beginStroke(at: Point) {
   else if (tool() === "Bucket") void kept.then(() => fill(point));
   else if (tool() === "Eyedropper") void pick(point);
   else if (tool() === "Explode") sim.paint({ a: point, b: point, radius: options.size * cell(), mode: "burst", density: BURST * options.power, temperature: 0 });
-  else stroke = { from: point, at, down: at, origin: point, placed: null, path: [] };
+  else stroke = { from: point, at, down: at, origin: point, placed: null, path: [], kept };
 }
 
-/** Stamps are sized by the drag from where they were pressed; a tap gives a standard size. */
-const stampRadius = () => {
-  const dragged = stroke ? Math.hypot(stroke.at[0] - stroke.down[0], stroke.at[1] - stroke.down[1]) : 0;
-  return dragged > 4 ? dragged * view.scale : 4 * options.size * cell();
-};
+/** How far out a stamp reaches. */
+const stampRadius = () => 4 * options.size * cell();
 
 /** Tools that act on the selection, or on a disc under the pointer when there is none. */
 const REGION_TOOLS = ["Move", "Velocity", "Spin"];
@@ -1131,16 +1130,33 @@ function endEdit() {
   showPainting();
 }
 
+/** End the press, once the mark it left on the tape is in: a quick tap lifts before then. */
 function endStroke() {
+  const held = stroke!;
+  if (held.over) return;
+  held.over = true;
+  void held.kept.then(() => stroke === held && finishStroke());
+}
+
+function finishStroke() {
   if (["Lasso", "Box select", ...REGION_TOOLS].includes(tool())) return endEdit();
   if (tool() === "Stamp" && sim && !busy) {
-    const { origin } = stroke!;
+    const { origin, down, at } = stroke!;
     const radius = stampRadius();
+    // A drag throws the stamp: the same speed for the length dragged as the velocity tool gives.
+    const [from, to] = [unwrapped(down), unwrapped(at)];
+    const thrown = Math.hypot(at[0] - down[0], at[1] - down[1]) > 4;
+    const speed = thrown ? PUSH * options.push : 0;
+    const [vx, vy] = [speed * (to[0] - from[0]), speed * (to[1] - from[1])];
     if (options.stamp === "gas cloud") {
       sim.paint({ a: origin, b: origin, radius, mode: "cloud", density: options.density, temperature: options.temperature });
       reveal("gas");
+      // ponytail: this throws all the gas under the cloud, not only what was added; give the cloud brush a velocity if that shows.
+      const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
+      if (thrown) void edit((state) => kick(state, new Float32Array(0), grid, disc(from, radius), () => [vx, vy]));
     } else {
-      void put(stamp(options.stamp, origin, radius, options.density, physics.gravity ? physics.strength : 0, choices.turns === "clockwise"));
+      const rows = stamp(options.stamp, origin, radius, options.density, physics.gravity ? physics.strength : 0, choices.turns === "clockwise");
+      void put(rows.map(([x, y, u, v, ...rest]) => [x, y, u + vx, v + vy, ...rest]));
     }
   }
   if (tool() === "Eraser" && sim && !busy && sim.particleCount > 0) {
@@ -1216,7 +1232,7 @@ function showRing() {
 function showOverlay() {
   const [w, h] = [canvas.clientWidth, canvas.clientHeight];
   const place = ([x, y]: Point): Point => [(x - view.cx) / view.scale + w / 2, (y - view.cy) / view.scale + h / 2];
-  const acting = stroke && REGION_TOOLS.includes(tool());
+  const acting = stroke && [...REGION_TOOLS, "Stamp"].includes(tool());
 
   // The outline being drawn, else the selection, carried along while it is being moved.
   let outline = selection;
@@ -1337,10 +1353,10 @@ async function start() {
       wantPicture = false;
       canvas.toBlob((blob) => blob && download(blob, "simulation.png"));
     }
-    $("status-zoom").textContent = `zoom ×${(fitScale() / view.scale).toFixed(1)}`;
+    $("status-zoom").innerHTML = keyed("zoom", `×${(fitScale() / view.scale).toFixed(1)}`);
     frames++;
     if (now - since >= 500) {
-      $("status-fps").textContent = `${Math.round((frames * 1000) / (now - since))} fps`;
+      $("status-fps").innerHTML = keyed("fps", Math.round((frames * 1000) / (now - since)));
       frames = 0;
       since = now;
     }

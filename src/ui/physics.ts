@@ -1,6 +1,7 @@
 // The physics panel: one tab per process, each with a switch and sliders.
 
 import type { Physics } from "../sim/gas";
+import { keyed } from "./dom";
 import { logSlider } from "./slider";
 
 /**
@@ -14,7 +15,6 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
   const show = () => shown.forEach((each) => each());
 
   type Strength = { [K in keyof Physics]: Physics[K] extends number ? K : never }[keyof Physics];
-  const tick = (on: boolean) => (on ? "[x]" : "[ ]");
   const next = <T>(all: readonly T[], now: T) => all[(all.indexOf(now) + 1) % all.length];
 
   // One tab per process: what it is, its switch if it has one, and its
@@ -23,7 +23,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
     {
       name: "gravity",
       about: "Everything pulls on everything else: gas, stars, dark matter and black holes.",
-      label: () => `${tick(get().gravity)} gravity`,
+      label: () => "gravity",
       press: () => ({ gravity: !get().gravity }),
       on: () => get().gravity,
       sliders: [["strength", 0.1, 10, "strength"]],
@@ -31,7 +31,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
     {
       name: "fluid",
       about: "Gas flows, pushes back when squeezed and makes shocks. Switched off, it stays put and only its pull is felt. Stiffer gas heats up more when squeezed.",
-      label: () => `${tick(get().hydro)} gas moves`,
+      label: () => "gas moves",
       press: () => ({ hydro: !get().hydro }),
       on: () => get().hydro,
       sliders: [["stiffness", 1.05, 2, "gamma"]],
@@ -39,7 +39,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
     {
       name: "cooling",
       about: "Gas glows its heat away, fastest where it is dense, until it reaches the coldest temperature allowed. Cold gas cannot hold itself up, so it collapses.",
-      label: () => `${tick(get().cooling)} cooling`,
+      label: () => "cooling",
       press: () => ({ cooling: !get().cooling }),
       on: () => get().cooling,
       sliders: [
@@ -50,7 +50,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
     {
       name: "stars",
       about: "Dense gas that is flowing together turns into stars, a share of it each time it could have fallen in on itself. Or it makes sinks: single objects that go on swallowing gas, as black holes do. Needs gravity.",
-      label: () => `forming:${get().forming}`,
+      label: () => keyed("forming", get().forming),
       press: () => ({ forming: next(["nothing", "stars", "sinks"] as const, get().forming) }),
       on: () => get().forming !== "nothing",
       sliders: [
@@ -62,7 +62,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
     {
       name: "black holes",
       about: "Black holes and sinks swallow the gas within their reach, faster the heavier they are and the colder the gas. Paint one with the black hole swatch.",
-      label: () => `${tick(get().accretion)} swallow gas`,
+      label: () => "swallow gas",
       press: () => ({ accretion: !get().accretion }),
       on: () => get().accretion,
       sliders: [
@@ -73,7 +73,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
     {
       name: "feedback",
       about: "New stars, and black holes as they feed, give energy back to the gas around them: as heat, or as a kick outwards. Enough of it blows a cloud apart.",
-      label: () => `feedback:${get().feedback}`,
+      label: () => keyed("feedback", get().feedback),
       press: () => ({ feedback: next(["off", "heat", "kick"] as const, get().feedback) }),
       on: () => get().feedback !== "off",
       sliders: [
@@ -116,7 +116,8 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
       // A dot marks the processes that are switched on.
       pick.textContent = `${tab.name}${tab.on() ? "•" : ""}`;
       body.hidden = i !== open;
-      press.textContent = tab.label!();
+      press.innerHTML = tab.label!();
+      press.setAttribute("aria-pressed", String(tab.on()));
       for (const slider of sliders) {
         slider.row.classList.toggle("off", !tab.on());
         slider.show();

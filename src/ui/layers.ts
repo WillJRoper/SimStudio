@@ -75,7 +75,8 @@ export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (com
     const cells = [visible, property, map, scale, ...bounds, reset];
     panel.append(...cells);
     rows.push(() => {
-      visible.innerHTML = `${layer.visible ? "[x]" : "[ ]"} ${glyph(component)} ${component}`;
+      visible.innerHTML = `${glyph(component)} ${component}`;
+      visible.setAttribute("aria-pressed", String(layer.visible));
       property.value = layer.property;
       map.value = layer.map;
       scale.textContent = layer.log ? "log" : "linear";

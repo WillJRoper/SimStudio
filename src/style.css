@@ -850,7 +850,7 @@ body {
 }
 
 /* The status line: segments parted by bars, a prompt for passing remarks. */
-.status span:not(:empty):not(.spacer)::before {
+.status > span:not(:empty):not(.spacer)::before {
   content: "│";
   margin-right: 12px;
   color: var(--line);
@@ -1008,7 +1008,7 @@ kbd {
     overflow: hidden;
   }
 
-  .status span:not(:empty):not(.spacer)::before {
+  .status > span:not(:empty):not(.spacer)::before {
     content: none;
   }
 
@@ -1189,5 +1189,46 @@ kbd {
     max-width: none;
     max-height: 45%;
     border-width: 1px 0 0;
+  }
+}
+
+/* key:value settings: the key recedes, whatever the colours behind it. */
+.key {
+  opacity: 0.55;
+}
+
+/* A switch inside a panel: filled when on (above), a dim outline when off. */
+.panel .text-button[aria-pressed] {
+  padding: 0 1ch;
+}
+
+.panel .text-button[aria-pressed="false"] {
+  color: var(--mute);
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+
+/* Whether the tape is at its newest moment or replaying an earlier one. */
+.tape::after {
+  content: "LIVE";
+  position: absolute;
+  top: 0;
+  left: 4px;
+  font-size: 8px;
+  line-height: 10px;
+  letter-spacing: 0.1em;
+  color: var(--coral);
+  pointer-events: none;
+}
+
+.tape.back::after {
+  content: "REPLAY";
+  color: var(--mute);
+}
+
+/* The key hints only show where the status line has room for them whole. */
+@media (max-width: 1599px) {
+  #status-keys {
+    display: none;
   }
 }

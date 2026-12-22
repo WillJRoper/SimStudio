@@ -65,7 +65,7 @@ export const LESSONS: Lesson[] = [
     scene: "blank canvas",
     steps: [
       { say: "Pick black hole in the material list and click on the canvas to place one.", done: (now) => now.acts.has("black hole") },
-      { say: "Pick gas, take the spray, and paint a cloud around the black hole.", done: (now) => now.acts.has("Spray") },
+      { say: "Pick gas, take the spray, and hold it over the black hole for a few seconds to build a thick cloud around it.", done: (now) => now.acts.has("Spray") },
       {
         say: "Press play. Gas that falls inside the ring is swallowed and the hole grows: play until it has put on a twentieth of its mass.",
         done: (now) => {
