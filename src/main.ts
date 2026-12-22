@@ -11,7 +11,7 @@ import { runChecks } from "./sim/check";
 import { GasSim, PLAIN, type Physics, type Start } from "./sim/gas";
 import { read, refit, write, type Saved } from "./file";
 import { MAX_PARTICLES, PARTICLE_FLOATS } from "./sim/gravity";
-import { sample, SCENES } from "./sim/scenes";
+import { reseed, sample, SCENES } from "./sim/scenes";
 import { area, balance, disc, kick, merge, middle, move } from "./edit";
 import { spare, type Moment } from "./history";
 import { LESSONS, reached, type Lesson } from "./lessons";
@@ -100,7 +100,9 @@ let showColourbar = (saved("colourbar") ?? (PHONE ? "off" : "on")) !== "off";
 let showLayers = false;
 // A shared link names its scene after the #; otherwise it starts with an empty canvas.
 const linked = new URLSearchParams(location.hash.slice(1));
-const sceneNamed = (name: string | null) => SCENES.findIndex((s) => s.name === name);
+// Scenes that have been renamed, so old links and saved files still find them.
+const RENAMED: Record<string, string> = { "star collapse": "cold star cluster", "holmberg flyby": "galaxy flyby", "halo merger": "galaxy merger" };
+const sceneNamed = (name: string | null) => SCENES.findIndex((s) => s.name === (RENAMED[name ?? ""] ?? name));
 let sceneIndex = sceneNamed(linked.get("scene")) >= 0 ? sceneNamed(linked.get("scene")) : sceneNamed("blank canvas");
 // A link pasted into this tab changes only what is after the #: load it as a fresh visit would.
 addEventListener("hashchange", () => location.reload());
@@ -269,6 +271,11 @@ function begin(start: Start, settings: Physics) {
 
 function loadScene() {
   era++;
+  reseed();
+  living = null;
+  // A scene that is over in a moment starts slowed down.
+  speed = scene().speed ?? 1;
+  applyPlayback();
   // The scene sets its own layers; the temperature brush, if in hand, takes its view again from those.
   gasBefore = null;
   // The first frame played keeps the start on the tape.
@@ -507,6 +514,11 @@ function startLesson(chosen: Lesson | null) {
     playing = false;
     applyPlayback();
     pickScene(SCENES.findIndex((each) => each.name === chosen.scene));
+    if (chosen.physics) {
+      physics = { ...physics, ...chosen.physics };
+      sim?.setPhysics(physics);
+      showPhysicsState();
+    }
   }
   showLesson();
 }
@@ -540,7 +552,7 @@ menu($("help"), () => [
 
 // --- Playback --------------------------------------------------------------
 
-const SPEEDS = [1, 2, 4];
+const SPEEDS = [0.25, 1, 2, 4];
 // Steps a second at x1, whatever the screen's refresh rate. The time step is
 // the solver's own, so the clock slows when the physics gets hard: that is the
 // computation showing.
@@ -851,7 +863,8 @@ const optionRows: { show(): void }[] = [];
         hard: slider.hard,
         unit: () => {
           const kind = slider.kind;
-          if (!kind || !sim) return { label: "", per: 1 };
+          // A bare strength is so many times the usual.
+          if (!kind || !sim) return { label: slider.key === "push" || slider.key === "power" ? "×" : "", per: 1 };
           // A size is kept in cells, and reads as a length once there are real units.
           const each = kind !== "length" ? 1 : slider.key === "width" ? cell() : reach() / options.size;
           const { label, per } = units.of(kind, each * Math.sqrt(slider.min * slider.max));
@@ -910,7 +923,7 @@ function hint(): string {
     case "Spray":
       return placingHole() ? "click to place a black hole" : `hold to build up ${what} under the ring`;
     case "Bucket":
-      return placingHole() ? "click to place a black hole" : `click to fill a region of like gas with ${what}`;
+      return placingHole() ? "click to place a black hole" : `click to flood touching gas of similar density with ${what}`;
     case "Eraser":
       return `rub out ${choices.removes} under the ring`;
     case "Eyedropper":
@@ -924,9 +937,9 @@ function hint(): string {
     case "Move":
       return `drag to carry ${where} somewhere else`;
     case "Velocity":
-      return `drag to send ${where} that way: longer is faster`;
+      return `drag to push ${where}: longer is faster`;
     case "Spin":
-      return `drag sideways to set ${where} turning`;
+      return `drag right to turn ${where} clockwise, left for anticlockwise`;
     case "Temperature":
       return "hold to bring the gas under the ring to this temperature";
     case "Stir":
@@ -942,6 +955,16 @@ function hint(): string {
 function showPainting() {
   watchTemperature();
   options.density = densities[painted()];
+  if (tool() === "Temperature") {
+    // The view's range stretches to take in what the brush paints, so its mark is never off the scale.
+    const range = layers.gas.range;
+    if (options.warmth > range[1] || options.warmth < range[0]) {
+      // A logarithmic range cannot start at nothing.
+      layers.gas.range = [Math.min(range[0] > 0 ? range[0] : range[1] / 100, options.warmth / 2), Math.max(range[1], options.warmth * 2)];
+      layers.gas.log = true;
+      showLayerState();
+    }
+  }
   [...toolGrid.children].forEach((b, i) => b.setAttribute("aria-checked", String(i === activeTool)));
   const usesMaterial = ["Pencil", "Spray", "Bucket"].includes(tool());
   const swatches = $("materials");
@@ -982,8 +1005,11 @@ function note(text: string) {
   noteTimer = setTimeout(() => ($("status-note").textContent = ""), 4000);
 }
 
+/** Particles still in the box at the last moment kept; those that left through an open edge are not counted. */
+let living: number | null = null;
+
 function showCount() {
-  const count = sim!.particleCount;
+  const count = living ?? sim!.particleCount;
   $("status-grid").innerHTML = keyed("grid", `${sim!.nx}×${sim!.ny}`) + (count ? ` ${keyed("n", count)}` : "");
 }
 
@@ -1065,6 +1091,7 @@ async function fill(at: Point) {
     } else {
       await put(fillParticles(cells, sim!.nx, sim!.cellsPerUnit, options.density, painted(), options.grain));
     }
+    note(`set ${Math.max(1, Math.round((100 * cells.length) / (sim!.nx * sim!.ny)))}% of the box to ${material} of ${units.tell("density", options.density)}`);
   } finally {
     busy = false;
   }
@@ -1079,8 +1106,9 @@ async function pick(at: Point) {
     if (k < 0) return;
     const [rho, mx, my, energy] = state.subarray(k, k + 4);
     const clamp = (value: number, { min, max }: { min: number; max: number }) => Math.min(max, Math.max(min, value));
-    densities.gas = clamp(rho, SLIDERS[1]);
-    options.temperature = clamp(((physics.gamma - 1) * (energy - (0.5 * (mx * mx + my * my)) / rho)) / rho, SLIDERS[2]);
+    const limits = (key: string) => SLIDERS.find((slider) => slider.key === key)!;
+    densities.gas = clamp(rho, limits("density"));
+    options.temperature = clamp(((physics.gamma - 1) * (energy - (0.5 * (mx * mx + my * my)) / rho)) / rho, limits("temperature"));
     material = "gas";
     // Like Paint, go straight back to painting with what was picked up.
     activeTool = icons.findIndex((icon) => icon.name === "Spray");
@@ -1132,6 +1160,9 @@ async function remember(edit = false) {
     // Carrying on from an earlier moment starts a new timeline: what came after it is forgotten.
     moments = moments.filter((each) => each.time <= moment.time);
     moments.push(moment);
+    living = 0;
+    for (let k = 4; k < moment.particles.length; k += PARTICLE_FLOATS) if (moment.particles[k] > 0) living++;
+    showCount();
     if (moments.length > KEEP) moments.splice(spare(moments.map((m) => m.time), moment.time, moments.map((m) => m.edit)), 1);
     if (edit) undone = [];
     lastKept = performance.now();
@@ -1260,12 +1291,22 @@ function beginStroke(at: Point) {
   else if (tool() === "Bucket") void kept.then(() => fill(point));
   else if (tool() === "Eyedropper") void pick(point);
   else if (tool() === "Explode") {
-    // A ball of hot gas, there whatever it lands on, so a blast goes off even in an empty box.
+    // The gas under the ring is heated to the blast's temperature, and a ball of hot gas is thrown in with it,
+    // so a blast goes off in a dense cloud and in an empty box alike.
     const radius = options.size * cell();
-    sim.paint({ a: point, b: point, radius, mode: "add", density: EJECTA, temperature: BLAST * options.power });
-    reveal("gas");
-    // Its energy: about three fifths of the ring is filled, at the heat of that temperature.
-    note(`explosion of ${units.tell("energy", (0.6 * Math.PI * radius ** 2 * EJECTA * BLAST * options.power) / (physics.gamma - 1))}`);
+    const blast = { a: point, b: point, radius, temperature: BLAST * options.power };
+    void kept.then(async () => {
+      const before = (await capture(false)).sums.heat;
+      sim!.paint({ ...blast, mode: "warm", density: 20 });
+      sim!.paint({ ...blast, mode: "add", density: EJECTA });
+      reveal("gas");
+      note(`explosion of ${units.tell("energy", (await capture(false)).sums.heat - before)}: press play`);
+    });
+    // The ring flashes, since a paused canvas shows little else.
+    const ring = $("brush");
+    ring.classList.remove("flash");
+    void ring.offsetWidth;
+    ring.classList.add("flash");
   }
   else stroke = { from: unwrapped(at), at, down: at, origin: point, placed: null, path: [], kept, since: performance.now() };
 }
@@ -1283,7 +1324,7 @@ const PUSH = 5;
 const EJECTA = 1;
 const BLAST = 20;
 // Speed the stir brush adds each second at a power of 1.
-const STIR = 1.5;
+const STIR = 8;
 // How fast the temperature brush works: the gap to its temperature shrinks by e this many times a second.
 const WARM_RATE = 3;
 
@@ -1320,6 +1361,7 @@ function endEdit() {
   const dragged = Math.hypot(at[0] - down[0], at[1] - down[1]) > 4;
   if (tool() === "Box select") selection = dragged ? [from, [to[0], from[1]], to, [from[0], to[1]]] : null;
   else if (tool() === "Lasso") selection = path.length > 2 && area(path) > 4 * cell() ** 2 ? path : null;
+  if (["Box select", "Lasso"].includes(tool()) && selection) note("selected: m to move it, v to push it, r to spin it, escape to let go");
   else if (dragged && sim && !busy) {
     const region = selection ?? disc(from, reach());
     const drag: Point = [to[0] - from[0], to[1] - from[1]];
@@ -1327,9 +1369,11 @@ function endEdit() {
     if (tool() === "Move") {
       void edit((state, particles) => {
         const count = () => particles.reduce((sum, mass, i) => sum + (i % PARTICLE_FLOATS === 4 && mass > 0 ? 1 : 0), 0);
-        const had = count();
+        const gas = () => state.reduce((sum, value, i) => sum + (i % 4 === 0 ? value : 0), 0);
+        const [had, held] = [count(), gas()];
         const [dx, dy] = move(state, particles, grid, region, drag);
-        if (count() < had) note(`${had - count()} particles went over the edge and are gone: undo brings them back`);
+        const lost = [count() < had ? `${had - count()} particles` : "", gas() < held * 0.999 ? "some gas" : ""].filter(Boolean);
+        if (lost.length) note(`${lost.join(" and ")} went over the edge and ${count() < had ? "are" : "is"} gone: undo brings ${count() < had ? "them" : "it"} back`);
         if (selection) selection = selection.map(([x, y]) => [x + dx, y + dy]);
       });
     } else if (tool() === "Velocity") {
@@ -1402,7 +1446,7 @@ const SPRAY_MOST = 6000;
 /** Most particles the pencil lays down in one move of the pointer. */
 const PENCIL_MOST = 500;
 /** How many times a second the spray lays down its chosen density. */
-const SPRAY_RATE = 4;
+const SPRAY_RATE = 2;
 
 /** Lay down what the held tool paints over the last `seconds`. */
 function paintStroke(seconds: number) {
@@ -1429,7 +1473,7 @@ function paintStroke(seconds: number) {
   } else if (tool() === "Eraser") {
     sim!.paint({ ...brush, mode: "erase" }, { gas: choices.removes !== "particles", particles: choices.removes !== "gas" });
   } else if (material === "gas") {
-    // The spray builds gas up, reaching the chosen density after a quarter of a second in one place.
+    // The spray builds gas up, reaching the chosen density after half a second in one place.
     // The pencil draws a line of its width at that density.
     if (tool() === "Spray") sim!.paint({ ...brush, mode: "add", density: options.density * seconds * SPRAY_RATE });
     else sim!.paint({ ...brush, mode: "set", radius: options.width * cell() });
@@ -1579,8 +1623,8 @@ function showPhysicsState() {
 // Everything the panels draw from now exists.
 showLayerState();
 
-// Every labelled control gets its label as a tooltip, unless it has its own.
-for (const el of document.querySelectorAll<HTMLElement>("[aria-label]")) el.title ||= el.getAttribute("aria-label")!;
+// Every labelled control gets its label as a tooltip, unless it has its own; a switch sits beside its name already.
+for (const el of document.querySelectorAll<HTMLElement>("[aria-label]:not(.switch)")) el.title ||= el.getAttribute("aria-label")!;
 
 // --- Start -----------------------------------------------------------------
 
@@ -1712,7 +1756,7 @@ if (new URLSearchParams(location.search).has("kiosk")) {
       wake();
       $<HTMLDialogElement>("ask").close();
       startLesson(null);
-      pickScene(SCENES.findIndex((each) => each.name === "halo merger"));
+      pickScene(SCENES.findIndex((each) => each.name === "galaxy merger"));
       playing = true;
       applyPlayback();
       tour(TOUR);

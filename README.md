@@ -21,7 +21,7 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Pan | space + drag, middle-button drag, two-finger drag |
 | Rewind | the strip beside `undo` is a tape: a mark for each moment kept while playing, sparser the older it is, taller before an edit. Click a mark to go back there. `undo` (ctrl or cmd + z) returns to before the last edit; `redo` (with shift) brings it back |
 | Keys | space plays or pauses, `.` steps, escape drops the selection. Tools: `p` pencil, `s` spray, `b` bucket, `e` eraser, `i` eyedropper, `t` stamp, `l` lasso, `x` box select, `m` move, `v` velocity, `r` spin, `h` temperature, `w` stir, `k` explode |
-| Run | `play`, `step` (a short burst) and speed buttons, bottom left. The status bar shows the time and the solver's time step: fast or hot gas shrinks the step and the clock slows |
+| Run | `play`, `step` (a short burst) and speed (×0.25 to ×4) buttons, bottom left. The status bar shows the time and the solver's time step: fast or hot gas shrinks the step and the clock slows |
 | Paint | drag on the canvas with the main button or one finger; `blank canvas` is the scene to start from |
 | Tool, material, options | tool column: material list (gas, stars, dark matter, black hole), then the tool grid, then the chosen tool's hint and settings |
 | Typed values | The number beside any slider can be typed over, and may go past the slider's ends |
@@ -53,18 +53,18 @@ Add `?kiosk` to the address for a stand: the file menu is hidden, and after two 
 | stamp | drops a gas cloud, star cluster, disc galaxy or dark halo; click to drop one, drag to throw it, `push` scaling the speed shown beside the arrow |
 | options | stars and dark matter take a `particle mass`: lighter means more particles for the same density. Round gas brushes take an `edge`, soft (fading over the outer half) or hard |
 | lasso, box select | select a region; a click lets it go, as does escape |
-| move | carries the selection elsewhere, leaving thin gas behind |
+| move | carries the selection elsewhere, on top of what is there, leaving thin gas behind |
 | velocity | sends the selection the way of the drag, faster the longer it is |
 | spin | sets the selection turning; drag right for clockwise |
 | temperature | brings the gas under the brush to the temperature set while held; the canvas shows gas temperature meanwhile |
 | stir | sets the gas under the brush swirling while held |
-| explode | a click drops a ball of very hot gas that blasts outwards; `power` sets its energy |
+| explode | a click heats the gas under the ring and drops a ball of very hot gas there, which blasts outwards; `power` sets its energy |
 
 Move, velocity and spin act on a disc under the pointer when nothing is selected. The material list above the tools is greyed out for tools that do not paint with it. With the black hole material, a click places one black hole of the chosen mass.
 
 ## Physics
 
-`physics` opens a list of the processes, each with an on/off switch. Clicking a name opens its sliders, and a value can be typed in place of dragging. A process that can do nothing as things stand (star formation without gravity, say) says so. Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` starts with cooling, star formation and feedback on.
+`physics` opens a list of the processes, each with an on/off switch. Clicking a name opens its sliders, and a value can be typed in place of dragging. A process that can do nothing as things stand (star formation without gravity, say) says so. Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` and `collapsing cloud` start with cooling, star formation and feedback on, and `feeding black hole` with cooling and black hole heat.
 
 | Tab | Does |
 |---|---|

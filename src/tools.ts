@@ -93,7 +93,8 @@ export function fillParticles(cells: number[], nx: number, cellsPerUnit: number,
  * A disc turns anticlockwise unless `clockwise`.
  */
 export function stamp(what: Exclude<Stamp, "gas cloud">, centre: Point, radius: number, density: number, gravity: number, clockwise = false, grain = PARTICLE_MASS): Row[] {
-  const a = radius / 3;
+  // A cluster is a tight knot; a galaxy and a halo fill the ring.
+  const a = radius / (what === "star cluster" ? 5 : 3);
   const whole = density * Math.PI * a * a;
   const count = Math.max(1, Math.min(STAMP_LIMIT, Math.round((KEPT * whole) / grain)));
   const spread = Math.sqrt((gravity * whole) / 2);

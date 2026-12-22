@@ -318,6 +318,23 @@ main {
   pointer-events: none;
 }
 
+/* An explosion going off. */
+.brush.flash {
+  animation: flash 0.4s ease-out;
+}
+
+@keyframes flash {
+  from {
+    background: color-mix(in srgb, var(--coral) 80%, transparent);
+    scale: 0.3;
+  }
+}
+
+/* A remark takes the place of the pointer's position while it shows. */
+#status-note:not(:empty) ~ #status-xy {
+  display: none;
+}
+
 .stage canvas.grab {
   cursor: grab;
 }
@@ -1556,6 +1573,12 @@ kbd {
   background: var(--ink);
   color: var(--panel);
   opacity: 1;
+}
+
+/* On, but with nothing to act on. */
+.switch.idle[aria-checked="true"] {
+  background: var(--mute);
+  border-color: var(--mute);
 }
 
 .switch:hover {

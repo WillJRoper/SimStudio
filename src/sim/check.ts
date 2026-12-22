@@ -19,6 +19,9 @@ const N = 512;
 
 const result = (name: string, value: number, limit: number): CheckResult => ({ name, value, limit, pass: value < limit });
 
+// A plain periodic box of gas to build test set-ups on.
+const PERIODIC = SCENES.find((s) => s.name === "shear layer")!;
+
 /** Mean absolute density error against the exact shock tube solution, along x or y. */
 async function shockTube(sim: GasSim, along: "x" | "y"): Promise<CheckResult> {
   const tube = SCENES.find((s) => s.name === "shock tube")!;
@@ -65,7 +68,7 @@ async function poisson(sim: GasSim): Promise<CheckResult> {
   // With 4 pi G = 1, density 1 + a cos(kx) has potential -a cos(kx) / k^2.
   const k = 6 * Math.PI;
   const amplitude = 0.5;
-  const scene: Scene = { ...SCENES[0], gravity: 1 / (4 * Math.PI), at: (x) => [1 + amplitude * Math.cos(k * x), 0, 0, 1] };
+  const scene: Scene = { ...PERIODIC, gravity: 1 / (4 * Math.PI), at: (x) => [1 + amplitude * Math.cos(k * x), 0, 0, 1] };
   sim.setState(sample(scene, N, N, N));
   const phi = await sim.readBuffer(sim.gravity.phi, N * N);
 
@@ -85,7 +88,7 @@ async function poisson(sim: GasSim): Promise<CheckResult> {
 async function isolated(sim: GasSim): Promise<CheckResult> {
   const width = 0.02;
   const blob = (x: number, y: number) => 50 * Math.exp(-((x - 0.5) ** 2 + (y - 0.5) ** 2) / (2 * width * width));
-  const scene: Scene = { ...SCENES[0], open: true, gravity: 1 / (4 * Math.PI), at: (x, y) => [1e-6 + blob(x, y), 0, 0, 1] };
+  const scene: Scene = { ...PERIODIC, open: true, gravity: 1 / (4 * Math.PI), at: (x, y) => [1e-6 + blob(x, y), 0, 0, 1] };
   sim.setState(sample(scene, N, N, N));
   const phi = await sim.readBuffer(sim.gravity.phi, N * N);
 
@@ -127,7 +130,7 @@ async function energy(sim: GasSim): Promise<{ kinetic: number; total: number }> 
 
 /** Change in the total energy of collapsing stars in an open box, as a fraction of the kinetic energy they gain. */
 async function energyDrift(sim: GasSim): Promise<CheckResult> {
-  const stars = SCENES.find((s) => s.name === "star collapse")!;
+  const stars = SCENES.find((s) => s.name === "cold star cluster")!;
   // Almost no gas, so the stars keep their energy to themselves, and a disc
   // small enough that none are flung out through the open edges.
   const count = 20000;
@@ -141,7 +144,7 @@ async function energyDrift(sim: GasSim): Promise<CheckResult> {
   sim.runUntil(0.3);
   for (let i = 0; i < 20; i++) sim.step(100);
   const after = await energy(sim);
-  return result("star collapse: energy change over kinetic energy gained", Math.abs(after.total - before.total) / after.kinetic, 0.05);
+  return result("cold star cluster: energy change over kinetic energy gained", Math.abs(after.total - before.total) / after.kinetic, 0.05);
 }
 
 /**
@@ -150,7 +153,7 @@ async function energyDrift(sim: GasSim): Promise<CheckResult> {
  */
 async function starFormation(sim: GasSim): Promise<CheckResult> {
   const scene: Scene = {
-    ...SCENES[0],
+    ...PERIODIC,
     gravity: 1,
     at: (x, y) => {
       const rho = 1 + 30 * Math.exp(-((x - 0.5) ** 2 + (y - 0.5) ** 2) / (2 * 0.04 ** 2));

@@ -35,6 +35,8 @@ interface Process {
   idle?: (now: Physics) => string;
 }
 
+const STILL = "Doing nothing: it needs gas motion, which is off.";
+
 const PROCESSES: Process[] = [
   {
     name: "gravity",
@@ -45,7 +47,7 @@ const PROCESSES: Process[] = [
   },
   {
     name: "gas motion",
-    about: "Gas flows, pushes back when squeezed and makes shocks. Switched off, it stays put and only its pull is felt. Stiffer gas heats up more when squeezed.",
+    about: "Gas flows, pushes back when squeezed and makes shocks. Switched off, it stays put and only its pull is felt. Stiffer gas heats up more when squeezed: real gas is about 1.7.",
     key: "hydro",
     sliders: [{ label: "stiffness", min: 1.05, max: 2, key: "gamma", hard: [1.01, 3] }],
   },
@@ -54,34 +56,35 @@ const PROCESSES: Process[] = [
     about: "Gas glows its heat away, fastest where it is dense, until it reaches the coldest temperature allowed. Cold gas cannot hold itself up, so it collapses.",
     key: "cooling",
     sliders: [
-      { label: "rate", min: 0.1, max: 1000, key: "rate" },
+      { label: "rate", min: 0.1, max: 1000, key: "rate", bare: "×" },
       { label: "coldest", min: 0.001, max: 1, key: "floor", kind: "temperature" },
     ],
+    idle: (now) => (!now.hydro ? STILL : ""),
   },
   {
     name: "star formation",
-    about: "Gas that is dense, flowing together and too cold to hold itself up turns into stars, a share of it each time it could have fallen in on itself.",
+    about: "Gas that is dense, flowing together and too cold to hold itself up turns into stars, a share of it each time it could have fallen in on itself. Real clouds manage about 0.01.",
     key: "forming",
     sliders: [
       { label: "above density", min: 0.1, max: 1000, key: "dense", kind: "density" },
       { label: "share per collapse", min: 0.01, max: 1, key: "efficiency", hard: [0.001, 1] },
       { label: "largest star", min: 1e-5, max: 1e-3, key: "starMass", kind: "mass", hard: [1e-6, 0.1] },
     ],
-    idle: (now) => (!now.gravity ? "Doing nothing: it needs gravity, which is off." : ""),
+    idle: (now) => (!now.gravity ? "Doing nothing: it needs gravity, which is off." : !now.hydro ? STILL : ""),
   },
   {
     name: "black holes feeding",
-    about: "Black holes swallow the gas within their reach, faster the heavier they are and the colder the gas. Two that meet merge into one. Paint one with the black hole swatch.",
+    about: "Black holes swallow the gas within their reach, faster the heavier they are and the denser and colder the gas. Two that meet merge into one. Paint one with the black hole swatch.",
     key: "accretion",
     sliders: [
-      { label: "appetite", min: 0.1, max: 10, key: "appetite" },
+      { label: "appetite", min: 0.1, max: 10, key: "appetite", bare: "×" },
       { label: "reach", min: 1, max: 3, key: "reach", hard: [1, 3], bare: "cells" },
     ],
-    idle: (now) => (!now.gravity ? "Doing nothing: it needs gravity, which is off." : ""),
+    idle: (now) => (!now.gravity ? "Doing nothing: it needs gravity, which is off." : !now.hydro ? STILL : ""),
   },
   {
     name: "feedback",
-    about: "New stars, and black holes as they feed, give energy back to the gas around them: as heat, as a kick outwards, or half as each. Enough of it blows a cloud apart. The strengths are the speed the energy would give the mass it came from.",
+    about: "New stars, and black holes as they feed, give energy back to the gas around them: as heat, as a kick outwards, or half as each. Heat in dense gas glows away almost at once; a kick lasts, and enough of it blows a cloud apart. Strength is a speed: how fast the new stars, or the swallowed gas, would fly if all the energy went into moving them. A real supernova manages about 1000 km/s.",
     parts: [
       { name: "from stars", switches: [["heat", "starHeat"], ["kick", "starKick"]] },
       { name: "from black holes", switches: [["heat", "holeHeat"], ["kick", "holeKick"]] },
@@ -91,7 +94,7 @@ const PROCESSES: Process[] = [
       { label: "black holes' strength", min: 0.5, max: 15, key: "sinkEnergy", kind: "speed", asSpeed: true, hard: [0.05, 150] },
       { label: "given out over", min: 0.005, max: 0.5, key: "burn", kind: "time" },
     ],
-    idle: (now) => (!now.forming && !now.accretion ? "Doing nothing: no stars are forming and black holes are not feeding." : ""),
+    idle: (now) => (!now.hydro ? STILL : !now.forming && !now.accretion ? "Doing nothing: no stars are forming and black holes are not feeding." : ""),
   },
 ];
 
@@ -189,6 +192,8 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
       main.show(on());
       body.hidden = i !== open;
       idle.textContent = on() ? (process.idle?.(get()) ?? "") : "";
+      // A process that is on but can do nothing shows it without being opened.
+      main.button.classList.toggle("idle", !!idle.textContent);
       idle.hidden = !idle.textContent;
       parts.forEach((each) => each());
       for (const slider of sliders) {

@@ -22,7 +22,7 @@ test("filled gas takes the new density and temperature and keeps its motion", ()
 test("a stamp carries the mass its size and density call for", () => {
   const rows = stamp("star cluster", [0.5, 0.5], 0.09, 100, 1);
   const mass = rows.reduce((sum, row) => sum + row[4], 0);
-  expect(mass).toBeCloseTo(0.9 * 100 * Math.PI * 0.03 ** 2, 6);
+  expect(mass).toBeCloseTo(0.9 * 100 * Math.PI * 0.018 ** 2, 6);
   expect(rows.every((row) => Math.hypot(row[0] - 0.5, row[1] - 0.5) <= 0.09 + 1e-9)).toBe(true);
 });
 

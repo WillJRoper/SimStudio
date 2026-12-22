@@ -17,6 +17,8 @@ export interface Lesson {
   name: string;
   /** The scene it starts from, by name. */
   scene: string;
+  /** Physics settings changed from the scene's own, when the lesson is to switch them on. */
+  physics?: Partial<Physics>;
   steps: { say: string; done: (now: Progress) => boolean }[];
 }
 
@@ -25,7 +27,7 @@ const last = (now: Progress) => now.history.at(-1);
 export const LESSONS: Lesson[] = [
   {
     name: "spiral arms from a flyby",
-    scene: "holmberg flyby",
+    scene: "galaxy flyby",
     steps: [
       {
         say: "In 1941 Erik Holmberg modelled two galaxies with 74 light bulbs, using the light falling on each bulb to stand in for gravity. Here are his two discs of stars, set to pass each other. Press play.",
@@ -45,6 +47,7 @@ export const LESSONS: Lesson[] = [
   {
     name: "make stars",
     scene: "collapsing cloud",
+    physics: { cooling: false, forming: false, starHeat: false, starKick: false },
     steps: [
       {
         say: "This cloud of gas is falling in under its own gravity. Press play: as it is squeezed it heats up, and the heat holds it up.",

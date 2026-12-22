@@ -28,12 +28,12 @@ test("move carries gas and particles, wrapping round a periodic box", () => {
   const particles = Float32Array.from([0.3, 0.3, 0, 0, 1, 0, 0, 0]);
   const used = move(state, particles, grid, square, [0.74, 0]);
   expect(used).toEqual([0.75, 0]);
-  expect(state[4 * (2 * 8 + 0)]).toBe(5);
-  // Left behind: the gas from where it landed.
-  expect(state[4 * (2 * 8 + 2)]).toBe(1);
-  expect(state[4 * (2 * 8 + 2) + 3]).toBe(2);
+  // The gas above the thinnest in the region goes, or a share of it near the edge, on top of what was there.
+  const left = state[4 * (2 * 8 + 2)];
+  expect(left).toBeLessThan(5);
+  expect(state[4 * (2 * 8 + 0)]).toBeCloseTo(1 + 5 - left, 5);
   expect(particles[0]).toBeCloseTo(0.05);
-  // In even surroundings nothing is gained or lost.
+  // Nothing is gained or lost.
   expect(mass(state)).toBeCloseTo(64 + 4, 3);
 });
 

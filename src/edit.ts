@@ -104,42 +104,47 @@ export function balance(state: Float32Array, particles: Float32Array, grid: Grid
   return { centre, spread };
 }
 
+// Cells over which the edge of moved gas fades out.
+const FEATHER = 6;
+
 /**
- * Carry the gas and particles in a region across by `offset`. The gas where
- * it lands changes places with it, so nothing is made or lost and what flows
- * past keeps flowing. Gas moves by whole cells; the offset actually used is
- * returned. What leaves an open box is lost, and thin still gas is left
- * where it was.
+ * Carry the gas and particles in a region across by `offset`. The gas is
+ * lifted down to the thinnest gas in the region and laid on top of what is
+ * where it lands, with its motion and heat, so nothing is made or lost. The
+ * edge of the region is feathered over a few cells, so no hard cut is left.
+ * Gas moves by whole cells; the offset actually used is returned. What leaves
+ * an open box is lost.
  */
 export function move(state: Float32Array, particles: Float32Array, grid: Grid, region: Point[], offset: Point): Point {
   const { nx, ny, cellsPerUnit, open } = grid;
   const [di, dj] = [Math.round(offset[0] * cellsPerUnit), Math.round(offset[1] * cellsPerUnit)];
   const used: Point = [di / cellsPerUnit, dj / cellsPerUnit];
 
-  /** The cell `steps` moves on from cell `k`, or -1 off an open box. */
-  const shifted = (k: number, steps: number): number => {
-    let [i, j] = [((k / 4) % nx) + steps * di, Math.floor(k / 4 / nx) + steps * dj];
+  /** The cell (a, b) cells on from cell `k`, or -1 off an open box. */
+  const shifted = (k: number, a: number, b: number): number => {
+    let [i, j] = [((k / 4) % nx) + a, Math.floor(k / 4 / nx) + b];
     if (!open) [i, j] = [((i % nx) + nx) % nx, ((j % ny) + ny) % ny];
     return i >= 0 && j >= 0 && i < nx && j < ny ? 4 * (j * nx + i) : -1;
   };
   const before = state.slice();
   const lifted = new Set(cellsIn(region, grid).map(({ k }) => k));
-  // A region that covers the same cells after the move, or does not move at all, has nothing to carry.
   if (di !== 0 || dj !== 0) {
-    let thinnest = -1;
-    for (const k of lifted) if (thinnest < 0 || before[k] < before[thinnest]) thinnest = k;
-    const heat = thinnest < 0 ? 0 : Math.max(before[thinnest + 3] - (0.5 * (before[thinnest + 1] ** 2 + before[thinnest + 2] ** 2)) / before[thinnest], 0);
-    // Cells nothing moves into are emptied first; those the displaced gas goes back to are filled below.
-    for (const k of lifted) if (!lifted.has(shifted(k, -1))) state.set([before[thinnest], 0, 0, heat], k);
+    let thin = Infinity;
+    for (const k of lifted) thin = Math.min(thin, before[k]);
     for (const k of lifted) {
-      const to = shifted(k, 1);
-      if (to < 0) continue;
-      state.set(before.subarray(k, k + 4), to);
-      if (lifted.has(to)) continue;
-      // The gas that was there goes back along the move to the cell left empty at the far end.
-      let back = k;
-      for (let n = 0; n < nx + ny && lifted.has(shifted(back, -1)); n++) back = shifted(back, -1);
-      state.set(before.subarray(to, to + 4), back);
+      // How deep inside the region the cell lies, up to FEATHER cells: the share of its gas that goes.
+      let depth = 1;
+      const inside = (reach: number) => {
+        for (let b = -reach; b <= reach; b++) for (let a = -reach; a <= reach; a++) if (!lifted.has(shifted(k, a, b))) return false;
+        return true;
+      };
+      while (depth < FEATHER && inside(depth)) depth++;
+      const share = (depth / FEATHER) * (1 - thin / before[k]);
+      const to = shifted(k, di, dj);
+      for (let c = 0; c < 4; c++) {
+        state[k + c] -= share * before[k + c];
+        if (to >= 0) state[to + c] += share * before[k + c];
+      }
     }
   }
 
