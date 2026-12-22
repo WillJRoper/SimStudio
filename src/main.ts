@@ -99,7 +99,10 @@ let showColourbar = (saved("colourbar") ?? (PHONE ? "off" : "on")) !== "off";
 let showLayers = false;
 // A shared link names its scene after the #; otherwise it starts with an empty canvas.
 const linked = new URLSearchParams(location.hash.slice(1));
-let sceneIndex = Math.max(0, SCENES.findIndex((s) => s.name === (linked.get("scene") ?? "blank canvas")));
+const sceneNamed = (name: string | null) => SCENES.findIndex((s) => s.name === name);
+let sceneIndex = sceneNamed(linked.get("scene")) >= 0 ? sceneNamed(linked.get("scene")) : sceneNamed("blank canvas");
+// A link pasted into this tab changes only what is after the #: load it as a fresh visit would.
+addEventListener("hashchange", () => location.reload());
 /** Index into PRESETS, or -1 once the layers have been changed by hand. */
 let presetIndex = 0;
 const layers = startingLayers();
@@ -220,9 +223,27 @@ const sceneSettings = (): Physics => ({
 /** Physics settings carried in by a shared link, used once for the first scene loaded. */
 let shared: Partial<Physics> = {};
 try {
-  shared = JSON.parse(linked.get("physics") ?? "{}");
+  shared = sound(JSON.parse(linked.get("physics") ?? "{}"));
 } catch {
   // A mangled link just opens the scene as it comes.
+}
+
+/** The settings from a link that can be trusted: known ones, of the right kind, within what the solver can take. */
+function sound(given: Record<string, unknown>): Partial<Physics> {
+  const choices: Record<string, string[]> = { forming: ["nothing", "stars", "sinks"], feedback: ["off", "heat", "kick"] };
+  const most: Record<string, [number, number]> = { gamma: [1.01, 3], strength: [0.01, 100], efficiency: [0.001, 1], reach: [1, 3] };
+  const kept: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(given)) {
+    const usual = PLAIN[key as keyof Physics];
+    if (typeof value !== typeof usual || usual === undefined) continue;
+    if (typeof value === "string" && !choices[key]?.includes(value)) continue;
+    if (typeof value === "number") {
+      if (!(value > 0) || !Number.isFinite(value)) continue;
+      const [low, high] = most[key] ?? [0, Infinity];
+      kept[key] = Math.min(high, Math.max(low, value));
+    } else kept[key] = value;
+  }
+  return kept;
 }
 
 /** Start the simulation from a gas state and particles, with these physics settings. */
@@ -255,6 +276,7 @@ function begin(start: Start, settings: Physics) {
 }
 
 function loadScene() {
+  era++;
   selection = null;
   moments = [];
   undone = [];
@@ -389,8 +411,10 @@ function openFile() {
       const saved = refit(read(await file.text()), sim.nx, sim.ny, sim.cellsPerUnit);
       playing = false;
       applyPlayback();
+      era++;
       selection = null;
       moments = [];
+      undone = [];
       opened = true;
       $("scene").textContent = `scene:${file.name.replace(/\.simstudio$/, "")}`;
       box = { ...box, open: saved.open };
@@ -990,7 +1014,7 @@ async function pick(at: Point) {
     const [rho, mx, my, energy] = state.subarray(k, k + 4);
     const clamp = (value: number, { min, max }: { min: number; max: number }) => Math.min(max, Math.max(min, value));
     densities.gas = clamp(rho, SLIDERS[1]);
-    options.temperature = clamp(((scene().gamma - 1) * (energy - (0.5 * (mx * mx + my * my)) / rho)) / rho, SLIDERS[2]);
+    options.temperature = clamp(((physics.gamma - 1) * (energy - (0.5 * (mx * mx + my * my)) / rho)) / rho, SLIDERS[2]);
     material = "gas";
     // Like Paint, go straight back to painting with what was picked up.
     activeTool = icons.findIndex((icon) => icon.name === "Spray");
@@ -1012,6 +1036,8 @@ let lastKept = 0;
 
 /** Edits undone and not yet redone: the moment before each, and the moment it was undone from. */
 let undone: { before: Moment; after: Moment }[] = [];
+/** Counts scenes and files loaded: a moment read from the one before has no place on this one's tape. */
+let era = 0;
 
 /** Copy the simulation as it is now. Nothing may step or paint it meanwhile. */
 async function capture(edit: boolean): Promise<Moment> {
@@ -1027,7 +1053,9 @@ async function remember(edit = false) {
   if (!sim || busy) return;
   busy = true;
   try {
+    const from = era;
     const moment = await capture(edit);
+    if (from !== era) return;
     // Carrying on from an earlier moment starts a new timeline: what came after it is forgotten.
     moments = moments.filter((each) => each.time <= moment.time);
     moments.push(moment);
@@ -1074,7 +1102,9 @@ async function undo() {
   const before = [...moments].reverse().find((moment) => moment.edit && moment.time <= sim!.time);
   if (!before) return note("nothing to undo");
   busy = true;
+  const from = era;
   const after = await capture(false).finally(() => (busy = false));
+  if (from !== era) return;
   undone.push({ before, after });
   rewind(before);
   moments = moments.filter((moment) => moment !== before && moment.time <= before.time);
@@ -1083,6 +1113,7 @@ async function undo() {
 
 /** Redo: return to where the last undo was made from, with its edit back on the tape. */
 function redo() {
+  if (!sim || busy) return;
   const last = undone.pop();
   if (!last) return note("nothing to redo");
   moments.push(last.before);
@@ -1128,11 +1159,11 @@ function beginStroke(at: Point) {
   const kept = ["Eyedropper", "Lasso", "Box select"].includes(tool()) ? Promise.resolve() : remember(true);
   acts.add(placingHole() ? "black hole" : tool());
   showLesson();
-  if (placingHole()) void put([[...point, 0, 0, options.mass, 2]]);
+  if (placingHole()) void kept.then(() => put([[...point, 0, 0, options.mass, 2]]));
   else if (tool() === "Bucket") void kept.then(() => fill(point));
   else if (tool() === "Eyedropper") void pick(point);
   else if (tool() === "Explode") sim.paint({ a: point, b: point, radius: options.size * cell(), mode: "burst", density: BURST * options.power, temperature: 0 });
-  else stroke = { from: point, at, down: at, origin: point, placed: null, path: [], kept };
+  else stroke = { from: unwrapped(at), at, down: at, origin: point, placed: null, path: [], kept };
 }
 
 /** Tools that work on whole objects reach four times as far as a brush of the same size. */
@@ -1262,8 +1293,9 @@ function paintStroke(seconds: number) {
     if (!last || Math.hypot(here[0] - last[0], here[1] - last[1]) > 3 * view.scale) stroke!.path.push(here);
     return;
   }
+  // Unwrapped, so a stroke that runs off the canvas goes on outside the box and does not come back across it.
   const from = stroke!.from;
-  const to = world(stroke!.at);
+  const to = unwrapped(stroke!.at);
   stroke!.from = to;
   const radius = options.size * cell();
   const brush = { a: from, b: to, radius, density: options.density, temperature: options.temperature };

@@ -28,7 +28,8 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
       label: () => "gravity",
       press: () => ({ gravity: !get().gravity }),
       on: () => get().gravity,
-      sliders: [["strength", 0.1, 10, "strength"]],
+      // Typed far beyond the slider, gravity outruns the time step and the gas stops conserving mass.
+      sliders: [["strength", 0.1, 10, "strength", undefined, [0.01, 100]]],
     },
     {
       name: "fluid",

@@ -6,7 +6,8 @@
 @compute @workgroup_size(1)
 fn main() {
   let speed = bitcast<f32>(atomicExchange(&tally.speed, 0u));
-  let courant = params.cfl / (params.n * max(speed, 1e-6));
+  // Still, cold matter does not get an endless step: the floor keeps it to a few cells' worth of slow drift.
+  let courant = params.cfl / (params.n * max(speed, 1e-2));
   // Never step past tEnd; once there, dt is zero and the step pass changes nothing.
   let dt = clamp(params.tEnd - params.time, 0.0, courant);
   params.dtPrev = params.dt;

@@ -69,7 +69,7 @@ export class Gravity {
     const readable = GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
 
     this.particles = storage(POOL * PARTICLE_FLOATS * 4, readable);
-    this.trade = storage(nx * ny * TRADE * 4);
+    this.trade = storage(nx * ny * TRADE * 4, GPUBufferUsage.COPY_DST);
     const deposit = storage(nx * ny * 4);
 
     // One potential and one source per multigrid level.

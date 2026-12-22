@@ -17,6 +17,9 @@ struct Brush {
 
 // Erased gas is thinned to this density, not to nothing: the solver needs something in every cell.
 const ERASED = 1e-5;
+// The hottest the heat brush makes gas and the coldest the cool brush does, as pressure over density.
+const HOTTEST = 100.0;
+const COLDEST = 1e-3;
 
 // The shortest way from one point to another, which in a periodic box may be round the back.
 fn between(d: vec2f) -> vec2f {
@@ -64,7 +67,10 @@ fn gas(@builtin(global_invocation_id) id: vec3u) {
       let motion = 0.5 * dot(u.yz, u.yz) / rho;
       var warm = max(u.w - motion, 0.0);
       if (brush.mode == 6.0) { warm += rho * brush.density * soft; }
-      else { warm *= exp(select(1.0, -1.0, brush.mode == 5.0) * brush.density * soft); }
+      // Both stop at a limit, so neither runs so far that the other takes an age to bring the gas back:
+      // gas cooled to nothing could never be warmed again, and the hottest is all the solver can step through.
+      else if (brush.mode == 5.0) { warm = max(warm * exp(-brush.density * soft), min(warm, rho * COLDEST / (params.gamma - 1.0))); }
+      else { warm = min(warm * exp(brush.density * soft), max(warm, rho * HOTTEST / (params.gamma - 1.0))); }
       u.w = motion + warm;
     } else {
       // What is left is thin, still, and no warmer than fresh paint. Left hot

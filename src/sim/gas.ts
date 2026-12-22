@@ -8,7 +8,7 @@ import { BORN_ROOM, common, Gravity, GRID_MULTIPLE, MAX_PARTICLES, PARTICLE_FLOA
 const WORKGROUP = 8;
 // Places in `Params`, counted in floats; see the shaders.
 const PARAMS_FLOATS = 28;
-const TIME = 1;
+const DT_PREV = 6;
 const GAMMA = 2;
 const T_END = 4;
 const GRAVITY = 7;
@@ -133,6 +133,8 @@ export class GasSim {
   private eraseGroup: GPUBindGroup;
   private current = 0;
   private clockPending = false;
+  /** Counts replacements of the whole state, so a clock read begun before one is thrown away. */
+  private epoch = 0;
   private physics = PLAIN;
   private most = MAX_PARTICLES;
 
@@ -299,6 +301,10 @@ export class GasSim {
 
     device.queue.writeTexture({ texture: this.texture }, state, { bytesPerRow: this.nx * 16 }, [this.nx, this.ny]);
     this.gravity.reset(particles, open);
+    this.epoch++;
+    const encoder = device.createCommandEncoder();
+    encoder.clearBuffer(this.gravity.trade);
+    device.queue.submit([encoder.finish()]);
     const params = new Float32Array(PARAMS_FLOATS);
     params.set([
       0, 0, gamma, cfl,
@@ -478,6 +484,7 @@ export class GasSim {
   /** Replace every particle with `kept`, as `readParticles` gives them. */
   setParticles(kept: Float32Array<ArrayBuffer>) {
     const { device } = this.gpu;
+    this.epoch++;
     // All of them become painted particles at the bottom, and the gas starts its own again from the top.
     if (kept.length > 0) device.queue.writeBuffer(this.gravity.particles, 0, kept);
     this.setCount(kept.length / PARTICLE_FLOATS);
@@ -489,10 +496,23 @@ export class GasSim {
 
   /** Go back to a moment: its gas, its particles and its time. */
   restore(state: Float32Array<ArrayBuffer>, particles: Float32Array<ArrayBuffer>, time: number) {
+    const { device } = this.gpu;
     this.writeState(state);
     this.setParticles(particles);
-    this.gpu.device.queue.writeBuffer(this.params, TIME * 4, new Float32Array([time]));
+    // The steps taken so far belong to the state left behind: start again from none.
+    device.queue.writeBuffer(this.params, 0, new Float32Array([0, time]));
+    device.queue.writeBuffer(this.params, DT_PREV * 4, new Float32Array([0]));
     this.time = time;
+    this.dt = 0;
+    // So do the energy and gas owed between gas and particles, and the potential.
+    const encoder = device.createCommandEncoder();
+    encoder.clearBuffer(this.gravity.trade);
+    if (this.physics.gravity) {
+      const pass = encoder.beginComputePass();
+      this.gravity.encodeSolve(pass, this.current, 10);
+      pass.end();
+    }
+    device.queue.submit([encoder.finish()]);
   }
 
   /** Replace the gas state, leaving the clock and the particles alone. */
@@ -504,17 +524,19 @@ export class GasSim {
   async readClock() {
     if (this.clockPending) return;
     this.clockPending = true;
+    const epoch = this.epoch;
     const { device } = this.gpu;
     const encoder = device.createCommandEncoder();
     encoder.copyBufferToBuffer(this.params, 0, this.paramsRead, 0, PARAMS_FLOATS * 4);
     device.queue.submit([encoder.finish()]);
     await this.paramsRead.mapAsync(GPUMapMode.READ);
     const params = new Float32Array(this.paramsRead.getMappedRange());
-    this.dt = params[0];
-    this.time = params[1];
-    const born = params[BORN];
+    const [dt, time, born] = [params[0], params[1], params[BORN]];
     this.paramsRead.unmap();
     this.clockPending = false;
+    if (epoch !== this.epoch) return;
+    this.dt = dt;
+    this.time = time;
     if (born !== this.gravity.born) {
       // Having heard of these, let the gas make as many again.
       this.gravity.born = born;
