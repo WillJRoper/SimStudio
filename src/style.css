@@ -1591,9 +1591,62 @@ kbd {
 
 /* A phone on its side: too short to stack everything, so the tools stand in a column beside the canvas,
    the time controls keep to one row, and panels open as a sheet down the right. */
+/* On a phone the tool options keep their own row above the tools, and stay put while the tools scroll. */
+@media (max-width: 900px), (max-height: 480px) {
+  .tools {
+    display: grid;
+    grid-template-columns: max-content max-content;
+    gap: 0 12px;
+  }
+
+  .tools .materials {
+    grid-area: 2 / 1;
+  }
+
+  .tools .tool-grid {
+    grid-area: 2 / 2;
+  }
+
+  .tools .options {
+    grid-area: 1 / 1 / 2 / -1;
+    position: sticky;
+    left: 0;
+    justify-self: start;
+    width: calc(100vw - 16px);
+    gap: 8px;
+  }
+
+  .tools .option {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    max-width: 200px;
+    margin-bottom: 8px;
+  }
+}
+
 @media (max-height: 480px) and (orientation: landscape) {
   .topbar {
     height: 40px;
+  }
+
+  /* Sideways there is no room for a row, so the options lie along the top of the canvas. */
+  .tools .options {
+    position: fixed;
+    top: 40px;
+    left: 117px;
+    z-index: 1;
+    width: auto;
+    max-width: calc(100vw - 133px);
+    gap: 0;
+    background: var(--panel);
+  }
+
+  .tools .option {
+    flex: none;
+    width: 140px;
+    margin: 0;
+    padding: 4px 6px;
   }
 
   main {
@@ -1601,6 +1654,7 @@ kbd {
   }
 
   .tools {
+    display: flex;
     order: 0;
     flex: none;
     width: 116px;

@@ -29,10 +29,23 @@ for (const name of ["iPhone 15", "iPhone 15 landscape", "iPad Pro 11"]) {
   }
   await touch("touchEnd", 0, 0);
   await page.waitForTimeout(500);
+  // Two fingers spreading from the middle should zoom and paint nothing.
+  const painted = await page.evaluate(() => window.simstudio.sums().then((s) => s.gas));
+  const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+  const pinch = (type, gap) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: cx - gap, y: cy, id: 0 }, { x: cx + gap, y: cy, id: 1 }] });
+  await pinch("touchStart", 20);
+  for (let gap = 24; gap <= 100; gap += 4) {
+    await page.waitForTimeout(30);
+    await pinch("touchMove", gap);
+  }
+  await pinch("touchEnd", 0);
+  await page.waitForTimeout(300);
+  const zoom = await page.evaluate(() => document.getElementById("status-zoom").textContent);
+  const spilt = (await page.evaluate(() => window.simstudio.sums().then((s) => s.gas))) !== painted;
   const gpu = await page.evaluate(() => Boolean(navigator.gpu));
   const sums = await page.evaluate(() => window.simstudio?.sums?.().then((s) => ({ gas: s.gas, kinds: s.kinds })));
   await page.screenshot({ path: `phone-shots/${name.replaceAll(" ", "-")}.png` });
-  console.log(name, page.viewportSize(), { gpu, before, sums, errors });
+  console.log(name, page.viewportSize(), { gpu, before, sums, zoom, spilt, errors });
   await context.close();
 }
 await browser.close();
