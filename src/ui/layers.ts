@@ -13,6 +13,8 @@ interface Does {
   changed(): void;
   /** The unit a layer's range reads in. */
   unit(layer: Layer): Shown;
+  /** Put every layer back as the scene started it. */
+  restore(): void;
 }
 
 // Pixels of drag along a colour bar that move a logarithmic end tenfold.
@@ -239,7 +241,11 @@ export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot
 
   const last = document.createElement("div");
   last.className = "layers-foot";
-  last.append(add, foot);
+  const restore = button("reset layers", "Put the layers back to the defaults: one each for what is in the box, in the usual colours and ranges", () => {
+    choosing = null;
+    does.restore();
+  });
+  last.append(add, restore, foot);
 
   return () => {
     if (dragging) return;

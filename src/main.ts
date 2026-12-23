@@ -223,6 +223,16 @@ function applyPreset(index: number) {
   showLayerState();
 }
 
+/** Put the layers back as a scene starts them: one each for what is in the box, in the house colour maps and ranges. */
+function restoreLayers() {
+  for (const component of COMPONENTS) save(`map.${component}`, blankLayer(component).map);
+  gasBefore = null;
+  applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
+  // The temperature brush, if in hand, takes its view again.
+  showPainting();
+  showLayerState();
+}
+
 // Whether the colourbars show is set in the layers panel too, with the rest of what is drawn.
 const barSwitch = document.createElement("button");
 barSwitch.className = "switch";
@@ -232,7 +242,7 @@ barSwitch.onclick = () => toggleColourbar();
 const barRow = document.createElement("div");
 barRow.className = "part bar-switch";
 barRow.append(Object.assign(document.createElement("span"), { textContent: "colourbars" }), barSwitch);
-const showLayerRows = layersPanel($("layers"), layers, { resetRange, fit: fitRange, changed: () => showLayerState(), unit: layerUnit }, barRow);
+const showLayerRows = layersPanel($("layers"), layers, { resetRange, fit: fitRange, changed: () => showLayerState(), unit: layerUnit, restore: restoreLayers }, barRow);
 
 /** Bring every control and the colourbars in step with `layers`. */
 function showLayerState() {
