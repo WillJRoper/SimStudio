@@ -5,7 +5,7 @@ import icons from "../design/icons.json";
 import logoSvg from "../design/logo.svg?raw";
 import { cssGradient, MAP_NAMES, type MapName } from "./colourmaps";
 import { initGpu, type Gpu } from "./gpu";
-import { COMPONENTS, defaultRange, PRESETS, startingLayers, type Component } from "./layers";
+import { blankLayer, COMPONENTS, defaultRange, fitValues, PRESETS, startingLayers, type Component, type Layer } from "./layers";
 import { FieldRenderer } from "./render";
 import { runChecks } from "./sim/check";
 import { GasSim, PLAIN, type Physics, type Start } from "./sim/gas";
@@ -106,10 +106,21 @@ const sceneNamed = (name: string | null) => SCENES.findIndex((s) => s.name === (
 let sceneIndex = sceneNamed(linked.get("scene")) >= 0 ? sceneNamed(linked.get("scene")) : sceneNamed("blank canvas");
 // A link pasted into this tab changes only what is after the #: load it as a fresh visit would.
 addEventListener("hashchange", () => location.reload());
-const layers = startingLayers();
-for (const component of COMPONENTS) {
-  const map = saved(`map.${component}`) as MapName;
-  if (MAP_NAMES.includes(map)) layers[component].map = map;
+/** The three layers a scene starts with, in the colour maps last chosen for them. */
+function freshLayers(): Layer[] {
+  const fresh = startingLayers();
+  for (const layer of fresh) {
+    const map = saved(`map.${layer.component}`) as MapName;
+    if (MAP_NAMES.includes(map)) layer.map = map;
+  }
+  return fresh;
+}
+const layers = freshLayers();
+/** The first layer of a component, made if there is none. */
+function layerOf(component: Component): Layer {
+  let layer = layers.find((each) => each.component === component);
+  if (!layer) layers.push((layer = blankLayer(component)));
+  return layer;
 }
 /** Components the current scene contains. */
 const present = new Set<Component>(["gas"]);
@@ -141,7 +152,7 @@ let showScale = false;
 /** A built-in scene comes with its scale; a blank canvas or an opened file leaves it to the user. */
 const scaleLocked = () => !!scene().scale && !opened;
 /** The unit a layer's range reads in. */
-const layerUnit = (component: Component) => units.of((layers[component].property === "age" ? "time" : layers[component].property) as Kind, layers[component].range[1]);
+const layerUnit = (layer: Layer) => units.of((layer.property === "age" ? "time" : layer.property) as Kind, layer.range[1]);
 
 /** Take up a scale, and bring everything that shows a quantity in step with it. */
 function setScale(next: Scale) {
@@ -156,56 +167,87 @@ function setScale(next: Scale) {
 }
 const format = (value: number) => (Math.abs(value) >= 10 ? value.toFixed(0) : String(Number(value.toPrecision(2))));
 
-function resetRange(component: Component) {
-  Object.assign(layers[component], defaultRange(scene(), component, layers[component].property, faint, fast));
+function resetRange(layer: Layer) {
+  Object.assign(layer, defaultRange(scene(), layer.component, layer.property, faint, fast));
+}
+
+/** What a layer shows, cell by cell for gas and particle by particle otherwise, to fit its range to. */
+async function valuesOf(layer: Layer): Promise<number[]> {
+  const [state, particles] = await Promise.all([sim!.readState(), sim!.readParticles()]);
+  const out: number[] = [];
+  if (layer.component === "gas") {
+    for (let k = 0; k < state.length; k += 4) {
+      const [rho, mx, my, energy] = state.subarray(k, k + 4);
+      const speed = Math.hypot(mx, my) / rho;
+      out.push(layer.property === "density" ? rho : layer.property === "speed" ? speed : (physics.gamma - 1) * (energy / rho - 0.5 * speed * speed));
+    }
+    return out;
+  }
+  const kind = layer.component === "dark matter" ? 1 : 0;
+  // Density is the mass in each cell that holds any; the canvas smooths it a little more than this.
+  const cells = new Map<number, number>();
+  for (let p = 0; p < particles.length; p += PARTICLE_FLOATS) {
+    if (!(particles[p + 4] > 0) || particles[p + 5] !== kind) continue;
+    if (layer.property === "speed") out.push(Math.hypot(particles[p + 2], particles[p + 3]));
+    else if (layer.property === "age") out.push(sim!.time - particles[p + 7]);
+    else {
+      const cell = cellAt([particles[p], particles[p + 1]]);
+      cells.set(cell, (cells.get(cell) ?? 0) + particles[p + 4] * sim!.cellsPerUnit ** 2);
+    }
+  }
+  return layer.property === "density" ? [...cells.values()] : out;
+}
+
+/** Fit a layer's range to what is in the box now; with nothing there it is left alone. */
+async function fitRange(layer: Layer) {
+  if (!sim || busy) return;
+  busy = true;
+  try {
+    const found = fitValues(await valuesOf(layer), layer.log);
+    if (found) layer.range = found;
+  } finally {
+    busy = false;
+  }
 }
 
 /** Switch to a one-click view. Components the scene lacks stay hidden. */
 function applyPreset(index: number) {
-  for (const component of COMPONENTS) {
-    const property = PRESETS[index].show[component];
-    layers[component].visible = property !== undefined && present.has(component);
-    if (property) layers[component].property = property;
-    resetRange(component);
+  // A scene starts from the three plain layers, whatever was added to the last one.
+  layers.splice(0, layers.length, ...freshLayers());
+  for (const layer of layers) {
+    const property = PRESETS[index].show[layer.component];
+    layer.visible = property !== undefined && present.has(layer.component);
+    if (property) layer.property = property;
+    resetRange(layer);
   }
   showLayerState();
 }
 
-const showLayerRows = layersPanel(
-  $("layers"),
-  layers,
-  resetRange,
-  () => {
-    showLayerState();
-  },
-  layerUnit,
-);
-
-// Whether the colourbars show is set here too, with the rest of what is drawn.
+// Whether the colourbars show is set in the layers panel too, with the rest of what is drawn.
 const barSwitch = document.createElement("button");
 barSwitch.className = "switch";
 barSwitch.setAttribute("role", "switch");
 barSwitch.setAttribute("aria-label", "colourbars");
 barSwitch.onclick = () => toggleColourbar();
-{
-  const row = document.createElement("div");
-  row.className = "part bar-switch";
-  const name = document.createElement("span");
-  name.textContent = "colourbars";
-  row.append(name, barSwitch);
-  $("layers").append(row);
-}
+const barRow = document.createElement("div");
+barRow.className = "part bar-switch";
+barRow.append(Object.assign(document.createElement("span"), { textContent: "colourbars" }), barSwitch);
+const showLayerRows = layersPanel($("layers"), layers, { resetRange, fit: fitRange, changed: () => showLayerState(), unit: layerUnit }, barRow);
 
 /** Bring every control and the colourbars in step with `layers`. */
 function showLayerState() {
-  for (const component of COMPONENTS) save(`map.${component}`, layers[component].map);
+  for (const component of COMPONENTS) {
+    const first = layers.find((layer) => layer.component === component);
+    if (first) save(`map.${component}`, first.map);
+  }
   showLayerRows();
 
   // One colourbar per visible layer.
-  const bars = COMPONENTS.filter((c) => layers[c].visible).map((component) => {
-    const { property, map, log, range } = layers[component];
+  // Top layer first, as the panel lists them.
+  const bars = layers.filter((layer) => layer.visible).reverse().map((layer) => {
+    const { component, property, map, log, range } = layer;
     const [lo, hi] = range;
-    const { label, per } = layerUnit(component);
+    const { label, per } = layerUnit(layer);
     const tick = (value: number) => (label ? compact(value * per) : format(value));
     const ticks = [0, 1, 2].map((k) => `<span>${tick(log ? lo * (hi / lo) ** (k / 2) : lo + ((hi - lo) * k) / 2)}</span>`);
     return `<div class="colourbar-item">
@@ -974,11 +1016,12 @@ function showPainting() {
   options.density = densities[painted()];
   if (tool() === "Temperature") {
     // The view's range stretches to take in what the brush paints, so its mark is never off the scale.
-    const range = layers.gas.range;
+    const gas = layerOf("gas");
+    const range = gas.range;
     if (options.warmth > range[1] || options.warmth < range[0]) {
       // A logarithmic range cannot start at nothing.
-      layers.gas.range = [Math.min(range[0] > 0 ? range[0] : range[1] / 100, options.warmth / 2), Math.max(range[1], options.warmth * 2)];
-      layers.gas.log = true;
+      gas.range = [Math.min(range[0] > 0 ? range[0] : range[1] / 100, options.warmth / 2), Math.max(range[1], options.warmth * 2)];
+      gas.log = true;
       showLayerState();
     }
   }
@@ -1001,11 +1044,11 @@ let gasBefore: { visible: boolean; property: string; log: boolean; range: [numbe
 
 /** With the temperature brush in hand the canvas shows gas temperature, so its work can be seen; afterwards it shows what it did before. */
 function watchTemperature() {
-  const gas = layers.gas;
+  const gas = layerOf("gas");
   if (tool() === "Temperature" && !gasBefore) {
     gasBefore = { visible: gas.visible, property: gas.property, log: gas.log, range: [...gas.range] };
     Object.assign(gas, { visible: true, property: "temperature" });
-    resetRange("gas");
+    resetRange(gas);
     showLayerState();
   } else if (tool() !== "Temperature" && gasBefore) {
     Object.assign(gas, gasBefore);
@@ -1049,9 +1092,10 @@ function ask(text: string, yes: string, no: string): Promise<boolean> {
 /** Make sure a component that has just been painted can be seen. */
 function reveal(component: Component) {
   present.add(component);
-  if (layers[component].visible) return;
-  layers[component].visible = true;
-  resetRange(component);
+  if (layers.some((layer) => layer.component === component && layer.visible)) return;
+  const layer = layerOf(component);
+  layer.visible = true;
+  resetRange(layer);
   showLayerState();
 }
 

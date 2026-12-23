@@ -1,98 +1,252 @@
-// The layers panel: one row per component, built once and kept in step with the layers.
+// The layers panel: a card per layer, the top card drawn on top, with a button to add another.
 
-import { MAP_NAMES, type MapName } from "../colourmaps";
-import { glyph } from "./glyphs";
+import { cssGradient, MAP_NAMES, type MapName } from "../colourmaps";
 import type { Shown } from "./slider";
-import { COMPONENTS, PROPERTIES, type Component, type Layers } from "../layers";
+import { blankLayer, COMPONENTS, MOST_LAYERS, PROPERTIES, type Component, type Layer, type Layers } from "../layers";
+
+interface Does {
+  /** Put a layer's range back to the scene's default for what it shows. */
+  resetRange(layer: Layer): void;
+  /** Fit a layer's range to what is in the box now. */
+  fit(layer: Layer): Promise<void>;
+  /** Called after every edit. */
+  changed(): void;
+  /** The unit a layer's range reads in. */
+  unit(layer: Layer): Shown;
+}
+
+// Pixels of drag along a colour bar that move a logarithmic end tenfold.
+const DECADE = 120;
+
+const tidy = (value: number) => String(Number(value.toPrecision(3)));
 
 /**
- * Build the panel inside `panel`. `resetRange` puts a layer's range back to
- * its default and `changed` is called after every edit. Returns a function
- * that brings the rows up to date with `layers`.
+ * Build the panel inside `panel`, with `foot` kept at its end. Returns a
+ * function that brings the cards up to date with `layers`.
  */
-export function layersPanel(panel: HTMLElement, layers: Layers, resetRange: (component: Component) => void, changed: () => void, unit: (component: Component) => Shown): () => void {
-  const rows: (() => void)[] = [];
-  for (const title of ["layer", "shows", "colour map", "scale", "from", "to", ""]) {
-    const head = document.createElement("span");
-    head.className = "head";
-    head.textContent = title;
-    panel.append(head);
-  }
-  const select = (options: readonly string[], label: string) => {
+export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot: HTMLElement): () => void {
+  /** The layer whose tray of colour maps is open. */
+  let choosing: Layer | null = null;
+  /** True while an end of a colour bar is being dragged: the cards stay as they are until it is let go. */
+  let dragging = false;
+
+  const button = (text: string, title: string, press: () => void, className = "text-button") => {
+    const el = document.createElement("button");
+    el.className = className;
+    el.innerHTML = text;
+    el.title = title;
+    el.onclick = press;
+    return el;
+  };
+  const select = (options: readonly string[], value: string, label: string, pick: (value: string) => void) => {
     const el = document.createElement("select");
     el.setAttribute("aria-label", label);
     for (const option of options) el.add(new Option(option));
+    el.value = value;
+    el.onchange = () => pick(el.value);
     return el;
   };
-  for (const component of COMPONENTS) {
-    const layer = layers[component];
-    const visible = document.createElement("button");
-    visible.className = "text-button layer-name";
-    visible.title = `Show or hide ${component}`;
-    visible.onclick = () => {
+
+  function card(layer: Layer, at: number): HTMLElement {
+    const el = document.createElement("div");
+    el.className = "layer";
+    el.classList.toggle("off", !layer.visible);
+    const name = `${layer.component} ${layer.property}`;
+
+    const shown = button(layer.visible ? "on" : "off", `Show or hide ${name}`, () => {
       layer.visible = !layer.visible;
-      changed();
+      does.changed();
+    }, "switch");
+    shown.setAttribute("role", "switch");
+    shown.setAttribute("aria-checked", String(layer.visible));
+    shown.setAttribute("aria-label", `show ${name}`);
+
+    const component = select(COMPONENTS, layer.component, "what the layer is of", (value) => {
+      layer.component = value as Component;
+      if (!PROPERTIES[layer.component].includes(layer.property)) layer.property = "density";
+      does.resetRange(layer);
+      does.changed();
+    });
+    const property = select(PROPERTIES[layer.component], layer.property, `${layer.component}: property shown`, (value) => {
+      layer.property = value;
+      does.resetRange(layer);
+      does.changed();
+    });
+    const shift = (by: number) => () => {
+      layers.splice(at, 1);
+      layers.splice(at + by, 0, layer);
+      does.changed();
     };
-    const property = select(PROPERTIES[component], `${component}: property shown`);
-    property.onchange = () => {
-      layer.property = property.value;
-      resetRange(component);
-      changed();
-    };
-    const map = select(MAP_NAMES, `${component}: colour map`);
-    map.onchange = () => {
-      layer.map = map.value as MapName;
-      changed();
-    };
-    const scale = document.createElement("button");
-    scale.className = "text-button";
-    scale.title = "Switch between a logarithmic and a linear scale";
-    scale.onclick = () => {
-      // A logarithmic scale cannot start at or below zero.
-      layer.log = !layer.log;
-      if (layer.log && layer.range[1] <= 0) resetRange(component);
-      else if (layer.log && layer.range[0] <= 0) layer.range[0] = layer.range[1] / 1000;
-      changed();
-    };
-    const bounds = [0, 1].map((side) => {
+    // The panel lists the top layer first, so up the panel is later in the drawing order.
+    const up = button("↑", "Draw this layer over the one above", shift(1));
+    up.disabled = at === layers.length - 1;
+    const down = button("↓", "Draw this layer under the one below", shift(-1));
+    down.disabled = at === 0;
+    const remove = button("×", "Remove this layer", () => {
+      layers.splice(at, 1);
+      does.changed();
+    });
+    const head = document.createElement("div");
+    head.className = "layer-head";
+    remove.classList.add("layer-remove");
+    head.append(shown, component, property, up, down, remove);
+
+    // Its colour bar: click for the other colour maps, drag an end to stretch the range.
+    const bar = document.createElement("button");
+    bar.className = "layer-bar";
+    bar.style.background = cssGradient(layer.map);
+    bar.title = "Click to choose a colour map. Drag the left or right end sideways to move that end of the range";
+    bar.setAttribute("aria-label", `${name}: colour map, ${layer.map}`);
+    bar.setAttribute("aria-expanded", String(choosing === layer));
+
+    const { label, per } = does.unit(layer);
+    const ends = [0, 1].map((side) => {
       const input = document.createElement("input");
       // Plain text, so powers of ten such as 1e6 can be typed in any browser.
       input.type = "text";
       input.inputMode = "decimal";
       input.className = "number";
-      input.setAttribute("aria-label", `${component}: ${side ? "top" : "bottom"} of range`);
+      input.value = tidy(layer.range[side] * per);
+      input.title = `${side ? "Top" : "Bottom"} of the range${label ? `, in ${label}` : ""}`;
+      input.setAttribute("aria-label", `${name}: ${side ? "top" : "bottom"} of range`);
       input.onchange = () => {
-        const value = Number(input.value) / unit(component).per;
+        const value = Number(input.value) / per;
         // Nothing typed, or the same as the other end, is no range at all: the old value stays.
         const sound = input.value.trim() !== "" && Number.isFinite(value) && value !== layer.range[1 - side];
         if (sound && (!layer.log || value > 0)) layer.range[side] = value;
-        changed();
+        does.changed();
       };
       return input;
     });
-    const reset = document.createElement("button");
-    reset.className = "text-button";
-    reset.textContent = "reset";
-    reset.title = "Put the range back to the scene's default";
-    reset.onclick = () => {
-      resetRange(component);
-      changed();
+
+    bar.onpointerdown = (down) => {
+      const side = down.offsetX < bar.clientWidth / 2 ? 0 : 1;
+      const [from, span] = [layer.range[side], layer.range[1] - layer.range[0]];
+      let moved = false;
+      bar.setPointerCapture(down.pointerId);
+      bar.onpointermove = (move) => {
+        const dx = move.clientX - down.clientX;
+        if (!moved && Math.abs(dx) < 4) return;
+        moved = dragging = true;
+        const value = layer.log ? from * 10 ** (dx / DECADE) : from + (span * dx) / bar.clientWidth;
+        // The ends never cross.
+        if (side ? value > layer.range[0] : value < layer.range[1]) layer.range[side] = value;
+        ends[side].value = tidy(layer.range[side] * per);
+      };
+      bar.onpointerup = () => {
+        bar.onpointermove = bar.onpointerup = null;
+        dragging = false;
+        if (!moved) choosing = choosing === layer ? null : layer;
+        does.changed();
+      };
     };
-    const cells = [visible, property, map, scale, ...bounds, reset];
-    panel.append(...cells);
-    rows.push(() => {
-      visible.innerHTML = `${glyph(component)} ${component}`;
-      visible.setAttribute("aria-pressed", String(layer.visible));
-      property.value = layer.property;
-      map.value = layer.map;
-      scale.textContent = layer.log ? "log" : "linear";
-      const { label, per } = unit(component);
-      bounds.forEach((input, side) => {
-        input.value = String(Number((layer.range[side] * per).toPrecision(4)));
-        input.title = `${side ? "Top" : "Bottom"} of the range${label ? `, in ${label}` : ""}`;
-      });
-      cells.slice(1).forEach((cell) => cell.classList.toggle("off", !layer.visible));
+    // The keyboard opens the tray too; a pointer press is handled above.
+    bar.onkeydown = (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      choosing = choosing === layer ? null : layer;
+      does.changed();
+    };
+
+    // The bar says which map it is, and that there are others.
+    const pick = button(`${layer.map} ▾`, "Choose a colour map", () => {
+      choosing = choosing === layer ? null : layer;
+      does.changed();
+    }, "text-button layer-map");
+    pick.setAttribute("aria-expanded", String(choosing === layer));
+    const strip = document.createElement("div");
+    strip.className = "layer-strip";
+    strip.append(bar, pick);
+
+    const scale = button(layer.log ? "log" : "linear", "Switch between a logarithmic and a linear scale", () => {
+      // A logarithmic scale cannot start at or below zero.
+      layer.log = !layer.log;
+      if (layer.log && layer.range[1] <= 0) does.resetRange(layer);
+      else if (layer.log && layer.range[0] <= 0) layer.range[0] = layer.range[1] / 1000;
+      does.changed();
+    }, "text-button layer-scale");
+    const auto = button("auto", "Fit the range to what is in the box now", () => void does.fit(layer).then(does.changed));
+    const reset = button("reset", "Put the range back to the scene's default", () => {
+      does.resetRange(layer);
+      does.changed();
     });
+    const unit = document.createElement("span");
+    unit.className = "layer-unit";
+    unit.textContent = label;
+    const middle = document.createElement("span");
+    middle.className = "layer-middle";
+    middle.append(scale, auto, reset);
+    const range = document.createElement("div");
+    range.className = "layer-range";
+    range.append(ends[0], middle, ends[1], unit);
+
+    const tray = document.createElement("div");
+    tray.className = "layer-maps";
+    tray.hidden = choosing !== layer;
+    for (const map of MAP_NAMES) {
+      const swatch = button("", map, () => {
+        layer.map = map as MapName;
+        choosing = null;
+        does.changed();
+      }, "map-swatch");
+      const colours = document.createElement("i");
+      colours.style.background = cssGradient(map);
+      swatch.append(colours, map);
+      swatch.setAttribute("aria-label", `colour map ${map}`);
+      swatch.setAttribute("aria-pressed", String(map === layer.map));
+      tray.append(swatch);
+    }
+
+    const opacity = document.createElement("input");
+    opacity.type = "range";
+    opacity.min = "0";
+    opacity.max = "1";
+    opacity.step = "0.05";
+    opacity.value = String(layer.opacity);
+    opacity.setAttribute("aria-label", `${name}: opacity`);
+    opacity.title = "How strongly this layer covers those under it";
+    // The canvas follows the slider as it moves; the cards are redrawn when it is let go.
+    const amount = document.createElement("span");
+    const showOpacity = () => {
+      amount.textContent = `${Math.round(100 * layer.opacity)}%`;
+      opacity.style.setProperty("--fill", amount.textContent);
+    };
+    opacity.oninput = () => {
+      layer.opacity = Number(opacity.value);
+      showOpacity();
+    };
+    opacity.onchange = does.changed;
+    showOpacity();
+    const cover = document.createElement("label");
+    cover.className = "layer-opacity";
+    cover.append("opacity", opacity, amount);
+
+    el.append(head, strip, tray, range, cover);
+    return el;
   }
-  return () => rows.forEach((row) => row());
+
+  const add = button("+ add layer", "Add another layer: a second property of the gas, say, over the first", () => {
+    // A property of the gas not yet shown, in a colour map not yet used, half see-through over the gas
+    // already there and under the stars and dark matter.
+    const fresh = blankLayer("gas");
+    fresh.property = PROPERTIES.gas.find((each) => !layers.some((layer) => layer.component === "gas" && layer.property === each)) ?? "density";
+    fresh.map = MAP_NAMES.find((each) => !layers.some((layer) => layer.map === each)) ?? fresh.map;
+    Object.assign(fresh, { visible: true, opacity: layers.some((layer) => layer.visible) ? 0.5 : 1 });
+    does.resetRange(fresh);
+    layers.splice(layers.map((layer) => layer.component).lastIndexOf("gas") + 1, 0, fresh);
+    does.changed();
+  }, "text-button layer-add");
+
+  const last = document.createElement("div");
+  last.className = "layers-foot";
+  last.append(add, foot);
+
+  return () => {
+    if (dragging) return;
+    // The cards are built afresh, so whatever had the keyboard is found again by its place.
+    const focused = [...panel.querySelectorAll("button, select, input")].indexOf(document.activeElement as Element);
+    add.disabled = layers.length >= MOST_LAYERS;
+    panel.replaceChildren(...layers.map(card).reverse(), last);
+    if (focused >= 0) (panel.querySelectorAll<HTMLElement>("button, select, input")[focused] ?? add).focus();
+  };
 }

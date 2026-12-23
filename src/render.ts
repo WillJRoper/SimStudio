@@ -1,6 +1,6 @@
 import { lut } from "./colourmaps";
 import type { Gpu } from "./gpu";
-import { COMPONENTS, PROPERTIES, type Layers } from "./layers";
+import { COMPONENTS, MOST_LAYERS, PROPERTIES, type Layers } from "./layers";
 import fieldShader from "./shaders/field.wgsl?raw";
 import mapShader from "./shaders/maps.wgsl?raw";
 import type { GasSim } from "./sim/gas";
@@ -66,9 +66,9 @@ export class FieldRenderer {
       });
     }
 
-    this.uniforms = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.uniforms = device.createBuffer({ size: 32 + 32 * MOST_LAYERS + 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.lutTexture = device.createTexture({
-      size: [256, COMPONENTS.length],
+      size: [256, MOST_LAYERS],
       format: "rgba8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
@@ -115,22 +115,28 @@ export class FieldRenderer {
     const { device, context } = this.gpu;
 
     const uniforms = [view.cx, view.cy, view.scale / dpr, sim.cellsPerUnit, width, height, gamma, box.open ? 1 : 0];
-    for (const component of COMPONENTS) {
-      const layer = layers[component];
+    const shown = layers.filter((layer) => layer.visible).slice(0, MOST_LAYERS);
+    for (let l = 0; l < MOST_LAYERS; l++) {
+      const layer = shown[l];
+      if (!layer) {
+        uniforms.push(-1, 0, 1, 0, 0, 0, 0, 0);
+        continue;
+      }
       const [lo, hi] = layer.log ? layer.range.map(Math.log10) : layer.range;
-      uniforms.push(layer.visible ? PROPERTIES[component].indexOf(layer.property) : -1, lo, hi, layer.log ? 1 : 0);
+      uniforms.push(PROPERTIES[layer.component].indexOf(layer.property), lo, hi, layer.log ? 1 : 0, COMPONENTS.indexOf(layer.component), layer.opacity, 0, 0);
     }
-    uniforms.push(faint, sim.time, 0, 0);
+    const particles = shown.some((layer) => layer.component !== "gas");
+    uniforms.push(faint, sim.time, shown.some((layer) => layer.component === "stars") ? 1 : 0, 0);
     device.queue.writeBuffer(this.uniforms, 0, new Float32Array(uniforms));
     device.queue.writeTexture(
       { texture: this.lutTexture },
-      lut(COMPONENTS.map((c) => layers[c].map)),
+      lut(Array.from({ length: MOST_LAYERS }, (_, l) => shown[l]?.map ?? "viridis")),
       { bytesPerRow: 256 * 4 },
-      [256, COMPONENTS.length],
+      [256, MOST_LAYERS],
     );
 
     const encoder = device.createCommandEncoder();
-    if (layers.stars.visible || layers["dark matter"].visible) {
+    if (particles) {
       const pass = encoder.beginComputePass();
       pass.setBindGroup(0, this.mapGroup!);
       pass.setPipeline(this.mapPipelines.clear);

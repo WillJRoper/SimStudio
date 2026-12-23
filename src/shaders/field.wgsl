@@ -1,11 +1,17 @@
-// Draw the visible layers (gas, dark matter, stars), each through its own colour map.
+// Draw the visible layers, bottom first, each one property of gas, dark matter or stars through its own colour map.
 
 struct Layer {
-  property: f32, // which quantity; negative hides the layer
-  lo: f32,       // value at the bottom of the colour map
-  hi: f32,       // value at the top of the colour map
-  logScale: f32, // 1 when lo and hi are base-10 logarithms
+  property: f32,  // which quantity; negative hides the layer
+  lo: f32,        // value at the bottom of the colour map
+  hi: f32,        // value at the top of the colour map
+  logScale: f32,  // 1 when lo and hi are base-10 logarithms
+  component: f32, // 0 gas, 1 dark matter, 2 stars
+  opacity: f32,   // how strongly it covers what is beneath
+  spare: vec2f,
 };
+
+// The most layers drawn; MOST_LAYERS in layers.ts.
+const MOST = 6;
 
 struct Uniforms {
   centre: vec2f, // world position at the centre of the canvas
@@ -14,9 +20,10 @@ struct Uniforms {
   size: vec2f,   // canvas size in device pixels
   gamma: f32,    // adiabatic index, needed to recover pressure
   open: f32,     // 1 for open edges, 0 for a periodic box
-  layers: array<Layer, 3>, // gas, dark matter, stars
+  layers: array<Layer, MOST>,
   faint: f32,    // particle density that counts as barely there
   time: f32,     // simulation time, for the age of stars
+  holes: f32,    // 1 to draw black holes: they show with the stars
 };
 
 // Particle maps are this many times finer than the gas grid; see the map shader.
@@ -26,7 +33,7 @@ const SLOTS = 6;
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var state: texture_2d<f32>;
-@group(0) @binding(2) var lut: texture_2d<f32>; // one row per layer
+@group(0) @binding(2) var lut: texture_2d<f32>; // one row per layer, MOST of them
 @group(0) @binding(3) var lutSampler: sampler;
 @group(0) @binding(4) var<storage, read> maps: array<f32>;
 
@@ -93,14 +100,14 @@ fn particleValue(world: vec2f, slot: i32, property: f32) -> vec2f {
 }
 
 // Colour for a value, with how far up its range it sits in the alpha channel.
-fn shade(value: f32, layer: Layer, row: f32) -> vec4f {
+fn shade(value: f32, layer: Layer, row: f32, overGas: bool) -> vec4f {
   var v = value;
   if (layer.logScale == 1.0) { v = log(max(v, 1e-20)) / log(10.0); }
   let t = clamp((v - layer.lo) / (layer.hi - layer.lo), 0.0, 1.0);
   // Over gas, a particle layer is see-through at its low end, so its colours
   // start a third of the way up the map: the dark foot would only dirty the gas.
-  let c = select(t, mix(0.35, 1.0, t), row > 0.0 && u.layers[0].property >= 0.0);
-  let at = vec2f((c * 255.0 + 0.5) / 256.0, (row + 0.5) / 3.0);
+  let c = select(t, mix(0.35, 1.0, t), overGas);
+  let at = vec2f((c * 255.0 + 0.5) / 256.0, (row + 0.5) / f32(MOST));
   return vec4f(textureSampleLevel(lut, lutSampler, at, 0.0).rgb, t);
 }
 
@@ -108,29 +115,31 @@ fn shade(value: f32, layer: Layer, row: f32) -> vec4f {
 fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let world = u.centre + (pos.xy - 0.5 * u.size) * u.scale;
 
-  // Gas fills the canvas. Particle layers go over it, covering more where
-  // there is more of them and nothing where there are none.
+  // A gas layer fills the canvas. Particle layers cover more where there is
+  // more of them and nothing where there are none. Each goes over those before it.
   var colour = vec3f(0.02, 0.03, 0.04);
-  for (var l = 0; l < 3; l++) {
+  var gasBelow = false;
+  for (var l = 0; l < MOST; l++) {
     let layer = u.layers[l];
     if (layer.property < 0.0) { continue; }
-    if (l == 0) {
-      colour = shade(gasValue(world, layer.property), layer, 0.0).rgb;
+    if (layer.component == 0.0) {
+      colour = mix(colour, shade(gasValue(world, layer.property), layer, f32(l), false).rgb, layer.opacity);
+      gasBelow = true;
       continue;
     }
     // Dark matter is the second slot in the maps, stars the first.
-    let found = particleValue(world, 2 * (2 - l), layer.property);
-    let shaded = shade(found.x, layer, f32(l));
+    let found = particleValue(world, select(0, 2, layer.component == 1.0), layer.property);
+    let shaded = shade(found.x, layer, f32(l), gasBelow);
     // A density map fades in up its own range. Other properties have a value
     // wherever there is a particle, so they fade in with the density instead,
     // slowly enough that a lone particle shows as a soft spot, not a hard disc.
     let cover = select(smoothstep(0.0, 10.0 * u.faint, found.y), shaded.a, layer.property == 0.0);
-    colour = mix(colour, shaded.rgb, cover);
+    colour = mix(colour, shaded.rgb, cover * layer.opacity);
   }
 
   // Black holes go on top, with the stars: a ring at the edge of the hole's
   // reach, where it feeds from, and a black core half as wide.
-  if (u.layers[2].property >= 0.0) {
+  if (u.holes > 0.0) {
     let g = world * u.n * f32(FINER) - 0.5;
     let c = vec2i(floor(g));
     let f = g - floor(g);

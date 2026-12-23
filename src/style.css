@@ -359,25 +359,54 @@ main {
 .layers {
   top: 14px;
   left: 14px;
-  display: grid;
-  grid-template-columns: repeat(7, auto);
-  align-items: center;
-  gap: 6px 10px;
+  width: 380px;
+  max-height: calc(100% - 28px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   font-size: 12px;
+}
+
+/* One layer: its switch, what it shows and its place in the pile; its colour bar; the ends of its range. */
+.layer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 25%, transparent);
+}
+
+.layer-head,
+.layer-range,
+.layer-opacity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.layer-head select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.layer-head .switch,
+.layer-head .text-button {
+  flex: none;
 }
 
 .layers .text-button {
   height: 24px;
-  padding: 0;
-  text-align: left;
+  padding: 0 4px;
 }
 
-.layers .head {
-  color: var(--mute);
+.layers .text-button:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 .layers select,
-.layers input {
+.layers input.number {
   height: 24px;
   padding: 0 4px;
   border: 1px solid var(--ink);
@@ -387,12 +416,180 @@ main {
   font: inherit;
 }
 
-.layers input {
-  width: 64px;
+.layers input.number {
+  width: 62px;
 }
 
-.layers .off {
-  opacity: 0.45;
+/* The bar is the layer's colour map: dragged by an end to stretch the range. The grips at its ends say so. */
+.layer-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.layer-bar {
+  position: relative;
+  flex: 1;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.layer-bar::before,
+.layer-bar::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 4px;
+  background: var(--ink);
+}
+
+.layer-bar::before {
+  left: -1px;
+}
+
+.layer-bar::after {
+  right: -1px;
+}
+
+.layers .layer-map {
+  width: 10ch;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--mute);
+}
+
+.layer-maps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.layer-maps[hidden] {
+  display: none;
+}
+
+.map-swatch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mute);
+  font: inherit;
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.map-swatch i {
+  height: 14px;
+  border: 1px solid var(--ink);
+}
+
+.map-swatch[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.map-swatch[aria-pressed="true"] i {
+  outline: 2px solid var(--coral);
+  outline-offset: 1px;
+}
+
+.layer-middle {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Log or linear is a setting, so it is boxed like a switch; auto and reset are things to do. */
+.layers .layer-scale {
+  /* Wide enough for either word, so nothing beside it moves when it changes. */
+  width: 8ch;
+  padding: 0;
+  border: 1px solid var(--ink);
+  text-align: center;
+}
+
+/* The same width whatever the unit, so the boxes line up from card to card. */
+.layer-unit {
+  width: 58px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+
+.layer-opacity {
+  color: var(--mute);
+}
+
+.layer-opacity span {
+  width: 4ch;
+  text-align: right;
+  color: var(--ink);
+}
+
+/* Segments like the other sliders: mint up to the value, grey beyond. */
+.layer-opacity input {
+  flex: 1;
+  height: 10px;
+  margin: 0;
+  appearance: none;
+  background: linear-gradient(to right, var(--mint) var(--fill), color-mix(in srgb, var(--ink) 35%, transparent) var(--fill));
+  mask: repeating-linear-gradient(to right, #000 0 5px, transparent 5px 7px);
+  cursor: pointer;
+}
+
+.layer-opacity input::-webkit-slider-thumb {
+  appearance: none;
+  width: 1px;
+  height: 10px;
+  background: none;
+}
+
+.layer-opacity input::-moz-range-thumb {
+  width: 1px;
+  height: 10px;
+  border: 0;
+  background: none;
+}
+
+.layers .layer-head .text-button {
+  width: 24px;
+  font-size: 14px;
+  text-align: center;
+}
+
+.layers .layer-head .layer-remove {
+  margin-left: 8px;
+  font-size: 18px;
+}
+
+/* A layer switched off folds down to its name. */
+.layer.off > :not(.layer-head) {
+  display: none;
+}
+
+.layer.off .layer-head select {
+  opacity: 0.4;
+}
+
+/* The foot stays in reach however long the list. */
+.layers-foot {
+  position: sticky;
+  bottom: -10px;
+  margin-bottom: -10px;
+  padding: 6px 0 10px;
+  background: var(--panel);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .physics {
@@ -690,15 +887,10 @@ main {
     left: 0;
     right: 0;
     bottom: 0;
+    width: auto;
     max-width: none;
+    max-height: 60%;
     border-width: 1px 0 0;
-    grid-template-columns: repeat(4, auto);
-    justify-content: space-between;
-    gap: 2px 8px;
-  }
-
-  .layers .head {
-    display: none;
   }
 
   /* So does the physics panel. */
@@ -1592,12 +1784,8 @@ kbd {
 }
 
 
-/* The colourbars' own switch, across the foot of the layers panel. */
-.bar-switch {
-  grid-column: 1 / -1;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--rule, color-mix(in srgb, var(--ink) 25%, transparent));
+.bar-switch span {
+  flex: none;
 }
 
 /* The colourbars: a strip along the bottom of the canvas, one bar a layer, read left to right. */

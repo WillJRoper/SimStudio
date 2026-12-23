@@ -1,6 +1,7 @@
 /**
- * What the canvas shows: one layer per component, each with its own property,
- * colour map and range. Layers are blended in the order listed here.
+ * What the canvas shows: a list of layers, each one property of one component
+ * through its own colour map and range. They are drawn in list order, the
+ * first at the bottom.
  */
 import type { MapName } from "./colourmaps";
 import type { FieldName, Scene } from "./sim/scenes";
@@ -15,15 +16,21 @@ export const PROPERTIES: Record<Component, string[]> = {
   stars: ["density", "speed", "age"],
 };
 
+// The most layers the shader draws.
+export const MOST_LAYERS = 6;
+
 export interface Layer {
+  component: Component;
   visible: boolean;
   property: string;
   map: MapName;
   log: boolean;
   range: [number, number];
+  /** How strongly it covers what lies beneath, from 0 to 1. */
+  opacity: number;
 }
 
-export type Layers = Record<Component, Layer>;
+export type Layers = Layer[];
 
 /** One-click views. A component not named is hidden. */
 export const PRESETS: { name: string; show: Partial<Record<Component, string>> }[] = [
@@ -47,7 +54,25 @@ export function defaultRange(scene: Scene, component: Component, property: strin
   return property === "density" ? { log: true, range: [faint, 1000 * faint] } : { log: false, range: [0, fast] };
 }
 
-export function startingLayers(): Layers {
-  const layer = (map: MapName): Layer => ({ visible: false, property: "density", map, log: false, range: [0, 1] });
-  return { gas: layer("viridis"), "dark matter": layer("mint"), stars: layer("ember") };
+const HOUSE_MAP: Record<Component, MapName> = { gas: "viridis", "dark matter": "mint", stars: "ember" };
+
+/** A hidden layer showing a component's density. */
+export const blankLayer = (component: Component): Layer => ({ component, visible: false, property: "density", map: HOUSE_MAP[component], log: false, range: [0, 1], opacity: 1 });
+
+/** One layer per component: gas at the bottom, stars on top. */
+export const startingLayers = (): Layers => COMPONENTS.map(blankLayer);
+
+/**
+ * A range that takes in nearly all of `values`: from the 2nd to the 99.8th
+ * percentile, so a few stray cells do not flatten the rest. A logarithmic
+ * range leaves out what is not above zero. Null when there is nothing to fit.
+ */
+export function fitValues(values: ArrayLike<number>, log: boolean): [number, number] | null {
+  const sound = Array.from(values).filter((value) => Number.isFinite(value) && (!log || value > 0)).sort((a, b) => a - b);
+  if (!sound.length) return null;
+  const at = (share: number) => sound[Math.min(sound.length - 1, Math.floor(share * sound.length))];
+  const [lo, hi] = [at(0.02), at(0.998)];
+  // Everything the same: a range needs some width.
+  if (hi > lo) return [lo, hi];
+  return log ? [lo / 2, lo * 2] : [lo - 0.5 * Math.abs(lo || 1), lo + 0.5 * Math.abs(lo || 1)];
 }
