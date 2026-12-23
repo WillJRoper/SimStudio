@@ -33,6 +33,10 @@ struct Params {
   wind: f32,        // speed of the gas a windy edge blows in
   windDensity: f32, // its density
   windPressure: f32, // and its pressure
+  bodySize: f32,    // radius of the mark each particle is drawn as, in map cells; zero for the usual fine speck
+  spare0: f32,
+  spare1: f32,
+  spare2: f32,
 };
 
 // What an edge of the box does. `params.edges` holds one for each edge, two bits apiece: left, right, top, bottom.

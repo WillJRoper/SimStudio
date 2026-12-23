@@ -8,7 +8,9 @@ import { BORN_ROOM, common, Gravity, GRID_MULTIPLE, MAX_PARTICLES, PARTICLE_FLOA
 
 const WORKGROUP = 8;
 // Places in `Params`, counted in floats; see the shaders.
-const PARAMS_FLOATS = 32;
+const PARAMS_FLOATS = 36;
+// Where the size of a particle's mark sits among them.
+const BODY_SIZE = 32;
 const DT_PREV = 6;
 const GAMMA = 2;
 const T_END = 4;
@@ -147,6 +149,8 @@ export class GasSim {
   private current = 0;
   private clockRead: Promise<void> | null = null;
   private cost = { steps: 0, ms: 0 };
+  /** Radius of the mark each particle is drawn as, in cells of the particle map; zero for the usual fine speck. Read when a state is set. */
+  bodySize = 0;
   /** When the GPU last finished a batch of steps. */
   private lastDone = 0;
   /** Counts replacements of the whole state, so a clock read begun before one is thrown away. */
@@ -330,6 +334,7 @@ export class GasSim {
       edgeCode(edges),
     ]);
     params.set([edges.wind.speed, edges.wind.density, edges.wind.density * edges.wind.temperature], WIND);
+    params[BODY_SIZE] = this.bodySize;
     device.queue.writeBuffer(this.params, 0, params);
     device.queue.writeBuffer(this.maxSpeed, 0, new Uint32Array(2));
     this.time = 0;

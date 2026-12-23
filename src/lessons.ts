@@ -34,7 +34,7 @@ export const LESSONS: Lesson[] = [
         done: (now) => now.time > 0.02,
       },
       {
-        say: "Watch the pass. Each disc pulls the near side of the other harder than the far side, and that difference draws stars out into arms.",
+        say: "Watch the pass. Each disc pulls the near side of the other harder than the far side. The left disc turns the way it passes and is drawn out into two arms; the right one turns against and keeps its shape.",
         done: (now) => now.time > 1,
       },
       {

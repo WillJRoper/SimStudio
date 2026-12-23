@@ -22,6 +22,8 @@ export interface Scene {
   speed?: number;
   /** Open edges rather than a periodic box. */
   open?: boolean;
+  /** For a scene of few bodies: the radius each is drawn at, in cells of the particle map, so every one can be seen. */
+  bodies?: number;
   /** Gravitational constant; gravity is off without it. */
   gravity?: number;
   /** Physics switched on or tuned beyond gravity, which `gravity` sets. */
@@ -97,6 +99,41 @@ function haloes(box: Box, gravity: number) {
     drift: -0.25 * side,
   }));
   return { a: 0.05 * size, spread, at };
+}
+
+/** One ring of bodies: how many, and the weight of each beside the others'. */
+type Ring = [count: number, weight: number];
+// Holmberg's 37 lamps: rings of 6, 8, 10 and 12 round one at the centre, the outer rings at 0.7 and 0.3 of the candle power.
+const HOLMBERG: Ring[] = [[6, 1], [8, 1], [10, 0.7], [12, 0.3]];
+// How near the centres of the two galaxies of the flyby come, in their own diameters.
+const NEAREST = 2.2;
+// Mass of the ringed galaxy's rings beside the heavy body they circle: 15% of the whole.
+const RINGS_SHARE = 0.15 / 0.85;
+
+/**
+ * Bodies in evenly spaced rings `step` apart, `mass` in all, each circling at
+ * the speed that balances the pull of what lies inside it; `turn` is 1 for
+ * anticlockwise and -1 for clockwise. `centre` is the mass of a body already
+ * at the middle; without one a body of weight 1 is put there. `shift` moves a
+ * body round its ring. Rows are [x, y, vx, vy, mass].
+ */
+function ringed(cx: number, cy: number, step: number, rings: Ring[], mass: number, gravity: number, turn: number, centre = 0, shift = (_ring: number, angle: number) => angle): number[][] {
+  const whole = rings.reduce((sum, [count, weight]) => sum + count * weight, centre ? 0 : 1);
+  const rows = centre ? [] : [[cx, cy, 0, 0, mass / whole]];
+  let inside = centre || mass / whole;
+  rings.forEach(([count, weight], ring) => {
+    const each = (mass * weight) / whole;
+    const r = step * (ring + 1);
+    // In a flat world gravity falls off as 1/r, so a ring pulls on what lies outside it as if from the centre,
+    // not at all on what lies inside, and on its own bodies with half its weight.
+    const speed = turn * Math.sqrt(2 * gravity * (inside + (each * (count - 1)) / 2));
+    for (let k = 0; k < count; k++) {
+      const angle = shift(ring, (2 * Math.PI * (k + 0.5 * (ring % 2))) / count);
+      rows.push([cx + r * Math.cos(angle), cy + r * Math.sin(angle), -speed * Math.sin(angle), speed * Math.cos(angle), each]);
+    }
+    inside += each * count;
+  });
+  return rows;
 }
 
 /** Wavenumber and two phases for each swirl stirring the stellar nursery. */
@@ -191,34 +228,73 @@ export const SCENES: Scene[] = [
     },
   },
   {
-    // After Holmberg (1941), who followed two discs of light bulbs past each
-    // other by hand: two spinning discs of stars pass close, and each pulls
-    // the other out into arms.
+    // After Holmberg (1941, ApJ 94, 385), who stood two galaxies of 37 light
+    // bulbs each on a table, read the pull on each bulb as light on a
+    // photocell, and moved them by hand. The bulbs are laid out as his were:
+    // one at the centre and rings of 6, 8, 10 and 12, the outer two rings
+    // dimmer (lighter), each bulb circling the centre. The galaxies pass edge
+    // to edge, his main case. He ran the pass twice, both discs turning one
+    // way and then the other; here the left disc turns the way it passes and
+    // the right one against, so the two cases are seen side by side.
     name: "galaxy flyby",
     scale: "galaxy",
     gamma: 5 / 3,
     gravity: 1,
     open: true,
     logDensity: true,
-    // The thin gas starts at the dark end of the scale, so the stars stand out and gas shows only where it gathers.
+    bodies: 6,
+    // Bulbs alone, as on his table: the gas is too thin to matter and is held still.
+    physics: { hydro: false },
     ranges: { density: [0.01, 1], temperature: [0, 8], speed: [0, 1.5] },
     at() {
-      // Thin warm gas, as in the cold star cluster: the stars are the story.
-      return [0.01, 0, 0, 0.04];
+      return [1e-4, 0, 0, 4e-4];
     },
     particles(box) {
       const size = Math.min(box.lx, box.ly);
-      const count = 8000;
+      const radius = 0.09 * size;
       const mass = 0.5;
-      const spread = Math.sqrt((this.gravity! * mass) / KEPT / 2);
-      // The discs start side by side, each moving too slowly to circle the
-      // other, so they swing in for a slow, grazing pass. Both spin the way
-      // they pass, which draws the longest arms.
+      // Started far apart and slow, they fall together and swing past fast. In a flat world, where gravity falls
+      // off as 1/r, starting `apart` and coming as near as `nearest` takes this speed across the line between them.
+      const [apart, nearest] = [0.72 * box.lx, NEAREST * 2 * radius];
+      const pass = Math.sqrt((2 * this.gravity! * mass * Math.log(apart / nearest)) / ((apart / nearest) ** 2 - 1));
       return [-1, 1].flatMap((side) =>
-        clump(box.lx / 2 + side * 0.25 * size, box.ly / 2, 0.05 * size, count, spread, 0.9).map(([x, y, vx, vy]) => [
-          x, y, vx, vy + 0.7 * side, mass / count, 0,
+        ringed(box.lx / 2 + (side * apart) / 2, box.ly / 2, radius / 4, HOLMBERG, mass, this.gravity!, -side).map(([x, y, vx, vy, m]) => [
+          x, y, vx, vy + pass * side, m, 0,
         ]),
       );
+    },
+  },
+  {
+    // After P. O. Lindblad (1960), who followed about a hundred stars on the
+    // BESK computer in Stockholm: three rings of stars circling in the fixed
+    // pull of the rest of the galaxy, the middle ring nudged towards two
+    // opposite points. The rings' own pull on each other grows the nudge
+    // until two of them join and wind into a pair of arms. The rest of the
+    // galaxy is here one heavy body at the centre. His rings carried 4% of the
+    // mass and took 900 million years to do it; these carry 15%, and a larger
+    // nudge, so that it happens in the time it takes to watch.
+    name: "ringed galaxy",
+    scale: "galaxy",
+    speed: 2,
+    gamma: 5 / 3,
+    gravity: 1,
+    open: true,
+    logDensity: true,
+    bodies: 5,
+    physics: { hydro: false },
+    ranges: { density: [0.01, 1], temperature: [0, 8], speed: [0, 1.5] },
+    at() {
+      return [1e-4, 0, 0, 4e-4];
+    },
+    particles(box) {
+      const size = Math.min(box.lx, box.ly);
+      const [cx, cy] = [box.lx / 2, box.ly / 2];
+      // 116 stars, the most BESK could hold, in rings at radii as 2, 4 and 6 (kpc, in his run).
+      const rings: Ring[] = [[20, 1], [38, 1], [58, 1]];
+      const stars = ringed(cx, cy, 0.09 * size, rings, RINGS_SHARE, this.gravity!, 1, 1, (ring, angle) =>
+        ring === 1 ? angle - 0.25 * Math.sin(2 * angle) : angle,
+      );
+      return [[cx, cy, 0, 0, 1, 1], ...stars.map(([x, y, vx, vy, m]) => [x, y, vx, vy, m, 0])];
     },
   },
   {

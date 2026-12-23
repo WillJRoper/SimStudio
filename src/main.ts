@@ -327,6 +327,7 @@ function sound(given: Record<string, unknown>): Partial<Physics> {
 
 /** Start the simulation from a gas state and particles, with these physics settings. */
 function begin(start: Start, settings: Physics) {
+  sim!.bodySize = scene().bodies ?? 0;
   sim!.setState(start);
   [lowFor, backFor, crawling] = [0, 0, false];
   physics = settings;
@@ -337,14 +338,20 @@ function begin(start: Start, settings: Physics) {
   const count = sim!.gravity.count;
   let mass = 0;
   let motion = 0;
+  // Stars alone set how bright a particle is drawn, where there are any: one heavy body of another kind would dim them all.
+  let stars = 0;
+  let starMass = 0;
   for (let k = 0; k < start.particles!.length; k += PARTICLE_FLOATS) {
     const p = start.particles!;
     mass += p[k + 4];
+    if (p[k + 5] === 0) [stars, starMass] = [stars + 1, starMass + p[k + 4]];
     motion += p[k + 4] * (p[k + 2] ** 2 + p[k + 3] ** 2);
     present.add(p[k + 5] === 1 ? "dark matter" : "stars");
   }
   // A tenth of one typical particle per grid cell.
-  faint = 0.1 * (count ? mass / count : PARTICLE_MASS) * sim!.cellsPerUnit ** 2;
+  faint = 0.1 * (stars ? starMass / stars : count ? mass / count : PARTICLE_MASS) * sim!.cellsPerUnit ** 2;
+  // Spread over a wide mark, a body is that much fainter at its middle.
+  if (sim!.bodySize > 1.5) faint *= 0.4 / sim!.bodySize ** 2;
   // Twice as fast as the particles start out, or as their own gravity can make them.
   fast = count ? 2 * Math.sqrt(motion / mass + (settings.gravity ? settings.strength : 0) * mass) || 2 : 2;
   showCount();

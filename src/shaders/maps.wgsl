@@ -67,6 +67,27 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
   }
   // Sinks are drawn with the stars.
   let first = select(0u, 2u, p.kind == 1.0);
+  // A scene of few bodies draws each as a round mark wide enough to see, its mass spread over the mark.
+  if (params.bodySize > 1.5) {
+    let size = params.bodySize;
+    let r = i32(ceil(size));
+    for (var j = -r; j <= r; j++) {
+      for (var i = -r; i <= r; i++) {
+        var w = c + vec2i(i, j);
+        if (offGrid(w, n)) { continue; }
+        w = (w % n + n) % n;
+        let q = length(vec2f(c + vec2i(i, j)) + 0.5 - g) / size;
+        if (q >= 1.0) { continue; }
+        // (1 - q²)² over a disc sums to a third of its area.
+        let share = density * (1.0 - q * q) * (1.0 - q * q) * 3.0 / (3.14159265 * size * size);
+        let k = SLOTS * u32(w.y * n.x + w.x) + first;
+        add(k, share);
+        add(k + 1u, share * speed);
+        if (first == 0u) { add(k - first + 5u, share * p.born); }
+      }
+    }
+    return;
+  }
   for (var j = 0; j < 3; j++) {
     for (var i = 0; i < 3; i++) {
       var w = c + vec2i(i - 1, j - 1);
