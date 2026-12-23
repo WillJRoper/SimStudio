@@ -26,7 +26,7 @@ import { BINS, readoutsPanel } from "./ui/readouts";
 import { physicsPanel } from "./ui/physics";
 import { scalePanel } from "./ui/scale";
 import { edgesPanel } from "./ui/edges";
-import { edgeCode, edgesOf, soundEdges, wraps, type Edge, type Edges } from "./edges";
+import { edgeCode, edgesOf, soundEdges, withEdge, wraps, type Edge, type Edges } from "./edges";
 import { logSlider, sliderHeld } from "./ui/slider";
 import { compact, SCALES, Units, type Kind, type Scale } from "./units";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
@@ -482,7 +482,7 @@ async function saveFile() {
   busy = true;
   try {
     const [state, particles] = [await sim.readState(), (await sim.readParticles()).slice()];
-    const saved: Saved = { simstudio: 1, nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: edges.x !== "wrap", edges, time: sim.time, physics, scale, scene: scene().name, state, particles };
+    const saved: Saved = { simstudio: 1, nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: edges.left !== "wrap", edges, time: sim.time, physics, scale, scene: scene().name, state, particles };
     download(new Blob([write(saved)], { type: "application/json" }), "simulation.simstudio");
     note("saved");
   } finally {
@@ -1215,8 +1215,8 @@ async function put(rows: number[][]) {
 /** Index of the grid cell at a point, or -1 outside an open box. */
 function cellAt([x, y]: Point): number {
   let [i, j] = [Math.floor(x / cell()), Math.floor(y / cell())];
-  if (edges.x === "wrap") i = (i + sim!.nx) % sim!.nx;
-  if (edges.y === "wrap") j = (j + sim!.ny) % sim!.ny;
+  if (box.wrap![0]) i = (i + sim!.nx) % sim!.nx;
+  if (box.wrap![1]) j = (j + sim!.ny) % sim!.ny;
   return i < 0 || j < 0 || i >= sim!.nx || j >= sim!.ny ? -1 : j * sim!.nx + i;
 }
 
@@ -1694,7 +1694,7 @@ function showOverlay() {
   if (outline) {
     // In a periodic box, draw the copy of the outline nearest the view.
     const [mx, my] = middle(outline);
-    const shift: Point = [edges.x === "wrap" ? box.lx * Math.round((view.cx - mx) / box.lx) : 0, edges.y === "wrap" ? box.ly * Math.round((view.cy - my) / box.ly) : 0];
+    const shift: Point = [box.wrap![0] ? box.lx * Math.round((view.cx - mx) / box.lx) : 0, box.wrap![1] ? box.ly * Math.round((view.cy - my) / box.ly) : 0];
     shape.setAttribute("points", outline.map(([x, y]) => place([x + shift[0], y + shift[1]]).map((v) => v.toFixed(1)).join(",")).join(" "));
   }
 
@@ -1798,7 +1798,7 @@ const windSliders = WIND_SLIDERS.map(({ key, label, min, max }) =>
     { unit: () => units.of(key, Math.sqrt(min * max)) },
   ),
 );
-const showEdgesPanel = edgesPanel($("edges"), () => edges, (axis, edge: Edge) => void setEdges({ ...edges, [axis]: edge }), windSliders.map((slider) => slider.row));
+const showEdgesPanel = edgesPanel($("edges"), () => edges, (side, edge: Edge) => void setEdges(withEdge(edges, side, edge)), windSliders.map((slider) => slider.row));
 
 function showEdgesState() {
   $("edges").hidden = !showEdges;

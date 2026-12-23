@@ -77,10 +77,10 @@ fn advance(@builtin(global_invocation_id) id: vec3u) {
   p.pos += params.dt * p.vel;
   let box = vec2f(params.nx, params.ny) / params.n;
   for (var axis = 0; axis < 2; axis++) {
-    let kind = edgeKind(axis);
     let x = p.pos[axis];
     let length = box[axis];
     if (x >= 0.0 && x < length) { continue; }
+    let kind = edgeKind(axis, select(-1, 1, x > 0.0));
     if (kind == WRAP) {
       p.pos[axis] = x - length * floor(x / length);
     } else if (kind == WALL) {
@@ -88,7 +88,7 @@ fn advance(@builtin(global_invocation_id) id: vec3u) {
       p.pos[axis] = clamp(select(-x, 2.0 * length - x, x > 0.0), 0.0, length * 0.999999);
       p.vel[axis] = -p.vel[axis];
     } else {
-      p.mass = 0.0; // gone through an open edge
+      p.mass = 0.0; // gone through an open edge, or out against the wind
     }
   }
   particles[slot(id.x)] = p;

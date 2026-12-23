@@ -19,7 +19,7 @@ struct Uniforms {
   n: f32,        // grid cells per unit length
   size: vec2f,   // canvas size in device pixels
   gamma: f32,    // adiabatic index, needed to recover pressure
-  edges: f32,    // what the edges do, as the simulation has it: 0 wraps, left-right + 4 * top-bottom
+  edges: f32,    // what the edges do, two bits an edge as the simulation has it: left, right, top, bottom; 0 wraps
   layers: array<Layer, MOST>,
   faint: f32,    // particle density that counts as barely there
   time: f32,     // simulation time, for the age of stars
@@ -47,7 +47,7 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 // The cell that stands in for `c` on a grid of `dims` cells when it lies off it.
 fn inGrid(c: vec2i, dims: vec2i) -> vec2i {
   let edges = i32(u.edges);
-  return select(clamp(c, vec2i(0), dims - 1), ((c % dims) + dims) % dims, vec2<bool>(edges % 4 == 0, edges / 4 == 0));
+  return select(clamp(c, vec2i(0), dims - 1), ((c % dims) + dims) % dims, vec2<bool>((edges & 3) == 0, ((edges >> 4u) & 3) == 0));
 }
 
 // Gas: 0 density, 1 temperature, 2 speed.

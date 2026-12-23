@@ -37,14 +37,14 @@ fn inGrid(c: vec2i) -> vec2i {
 // What lies beyond an edge, given the state `u` of the cell standing in for it. `side` is -1, 0 or 1:
 // below, within or above the grid in the direction `axis`.
 fn beyond(u: vec4f, axis: i32, side: i32) -> vec4f {
-  let kind = edgeKind(axis);
+  let kind = edgeKind(axis, side);
   if (side == 0 || kind == WRAP) { return u; }
   var along = vec2f(1.0, 0.0);
   if (axis == 1) { along = vec2f(0.0, 1.0); }
-  if (kind == WIND && side < 0) {
-    // The wind: the same gas, at the same speed, for ever.
+  if (kind == WIND) {
+    // The wind: the same gas, blowing in at the same speed, for ever.
     let rho = params.windDensity;
-    return vec4f(rho, rho * params.wind * along, params.windPressure / (params.gamma - 1.0) + 0.5 * rho * params.wind * params.wind);
+    return vec4f(rho, -f32(side) * rho * params.wind * along, params.windPressure / (params.gamma - 1.0) + 0.5 * rho * params.wind * params.wind);
   }
   // A wall is a mirror. Beyond an open edge is a copy of the edge cell, so gas leaves freely; if that
   // copy would flow back in, its motion is mirrored too: nothing enters, and gas pulled away from

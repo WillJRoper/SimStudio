@@ -114,7 +114,7 @@ export class FieldRenderer {
     if (!sim) return;
     const { device, context } = this.gpu;
 
-    const uniforms = [view.cx, view.cy, view.scale / dpr, sim.cellsPerUnit, width, height, gamma, (box.wrap?.[0] ?? true ? 0 : 1) + 4 * (box.wrap?.[1] ?? true ? 0 : 1)];
+    const uniforms = [view.cx, view.cy, view.scale / dpr, sim.cellsPerUnit, width, height, gamma, (box.wrap?.[0] ?? true ? 0 : 1) + 16 * (box.wrap?.[1] ?? true ? 0 : 1)];
     const shown = layers.filter((layer) => layer.visible).slice(0, MOST_LAYERS);
     for (let l = 0; l < MOST_LAYERS; l++) {
       const layer = shown[l];

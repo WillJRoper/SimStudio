@@ -13,7 +13,7 @@ struct Params {
   count: f32,       // particles in use
   nx: f32,          // grid cells across
   ny: f32,          // grid cells down
-  edges: f32,       // what the edges do, left-right and top-bottom: see WRAP and the rest
+  edges: f32,       // what each of the four edges does: see WRAP and the rest
   born: f32,        // particles the gas has made; kept up by the clock pass
   limit: f32,       // most particles there may be
   bornLimit: f32,   // most the gas may have made before the page next looks
@@ -35,31 +35,37 @@ struct Params {
   windPressure: f32, // and its pressure
 };
 
-// What an edge of the box does. `params.edges` holds one for each direction: left-right + 4 * top-bottom.
+// What an edge of the box does. `params.edges` holds one for each edge, two bits apiece: left, right, top, bottom.
+// Opposite edges wrap together or not at all.
 const WRAP = 0; // round to the far side
 const OPEN = 1; // lets things out
 const WALL = 2; // bounces them back
-const WIND = 3; // gas blows in at the low side and out at the high side
+const WIND = 3; // gas blows in
 
-fn edgeKind(axis: i32) -> i32 {
-  let both = i32(params.edges);
-  return select(both % 4, both / 4, axis == 1);
+// The edge at the low (`side` below zero) or high end of a direction.
+fn edgeKind(axis: i32, side: i32) -> i32 {
+  return (i32(params.edges) >> u32(4 * axis + select(0, 2, side > 0))) & 3;
+}
+
+fn wraps(axis: i32) -> bool {
+  return edgeKind(axis, -1) == WRAP;
 }
 
 // The index standing in for `c` along a direction of `n` cells: round the back, mirrored in a wall, or the edge cell.
-fn fold(c: i32, n: i32, kind: i32) -> i32 {
-  if (kind == WRAP) { return ((c % n) + n) % n; }
-  if (kind == WALL) { return clamp(select(select(c, 2 * n - 1 - c, c >= n), -1 - c, c < 0), 0, n - 1); }
+fn fold(c: i32, n: i32, axis: i32) -> i32 {
+  if (wraps(axis)) { return ((c % n) + n) % n; }
+  if (c < 0 && edgeKind(axis, -1) == WALL) { return min(-1 - c, n - 1); }
+  if (c >= n && edgeKind(axis, 1) == WALL) { return max(2 * n - 1 - c, 0); }
   return clamp(c, 0, n - 1);
 }
 
 fn foldCell(c: vec2i, n: vec2i) -> vec2i {
-  return vec2i(fold(c.x, n.x, edgeKind(0)), fold(c.y, n.y, edgeKind(1)));
+  return vec2i(fold(c.x, n.x, 0), fold(c.y, n.y, 1));
 }
 
 // Whether a cell lies beyond an edge that does not wrap.
 fn offGrid(c: vec2i, n: vec2i) -> bool {
-  return (edgeKind(0) != WRAP && (c.x < 0 || c.x >= n.x)) || (edgeKind(1) != WRAP && (c.y < 0 || c.y >= n.y));
+  return (!wraps(0) && (c.x < 0 || c.x >= n.x)) || (!wraps(1) && (c.y < 0 || c.y >= n.y));
 }
 
 struct Particle {

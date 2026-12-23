@@ -1679,6 +1679,7 @@ kbd {
 
 .edge-says {
   color: var(--mute);
+  white-space: pre-line;
 }
 
 .edge-wind {

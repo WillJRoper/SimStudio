@@ -1,45 +1,60 @@
-// What the edges of the box do: chosen separately for left-right and for top-bottom.
+// What the four edges of the box do. Opposite edges wrap together or not at all.
 
 /** In the order the shaders number them: see WRAP and the rest in gas_common.wgsl. */
 export const EDGE_KINDS = ["wrap", "open", "wall", "wind"] as const;
 export type Edge = (typeof EDGE_KINDS)[number];
 
-export interface Edges {
-  /** The left and right edges. */
-  x: Edge;
-  /** The top and bottom edges. */
-  y: Edge;
+/** In the order the shaders pack them. */
+export const SIDES = ["left", "right", "top", "bottom"] as const;
+export type Side = (typeof SIDES)[number];
+const OPPOSITE: Record<Side, Side> = { left: "right", right: "left", top: "bottom", bottom: "top" };
+
+export type Edges = Record<Side, Edge> & {
   /** The gas a windy edge blows in, in solver units; `temperature` is pressure over density. */
   wind: { speed: number; density: number; temperature: number };
-}
+};
 
 const WIND = { speed: 1, density: 1, temperature: 0.05 };
 
-/** A box that wraps both ways, or is open both ways. */
-export const edgesOf = (open = false): Edges => ({ x: open ? "open" : "wrap", y: open ? "open" : "wrap", wind: { ...WIND } });
+/** A box that wraps both ways, or is open on every side. */
+export function edgesOf(open = false): Edges {
+  const kind: Edge = open ? "open" : "wrap";
+  return { left: kind, right: kind, top: kind, bottom: kind, wind: { ...WIND } };
+}
 
-/** Both directions as the one number the shaders take. */
-export const edgeCode = (edges: Edges) => EDGE_KINDS.indexOf(edges.x) + 4 * EDGE_KINDS.indexOf(edges.y);
+/**
+ * The edges with one of them changed. Wrapping takes both of a pair, so the edge across
+ * the box wraps with it, and falls open when its partner stops wrapping.
+ */
+export function withEdge(edges: Edges, side: Side, kind: Edge): Edges {
+  const across = OPPOSITE[side];
+  const other: Edge = kind === "wrap" ? "wrap" : edges[across] === "wrap" ? "open" : edges[across];
+  return { ...edges, [side]: kind, [across]: other };
+}
 
-/** Whether each direction wraps round. */
-export const wraps = (edges: Edges): [boolean, boolean] => [edges.x === "wrap", edges.y === "wrap"];
+/** All four edges as the one number the shaders take: two bits each. */
+export const edgeCode = (edges: Edges) => SIDES.reduce((code, side, i) => code + (EDGE_KINDS.indexOf(edges[side]) << (2 * i)), 0);
+
+/** Whether the box wraps round, left-right and top-bottom. */
+export const wraps = (edges: Edges): [boolean, boolean] => [edges.left === "wrap", edges.top === "wrap"];
 
 /** What each kind of edge does, for the panel. */
 export const EDGE_SAYS: Record<Edge, string> = {
-  wrap: "what leaves one side comes back in at the other",
-  open: "gas and particles that reach the edge leave for good",
-  wall: "gas and particles bounce back off the edge",
-  wind: "gas blows in steadily at one side and out at the other",
+  wrap: "what leaves here comes back in at the edge across the box, and that edge wraps too",
+  open: "gas and particles that reach this edge leave for good",
+  wall: "gas and particles bounce back off this edge",
+  wind: "gas blows in steadily through this edge",
 };
 
 /** Edges read from a file or a link, or null if they are not edges. */
 export function soundEdges(value: unknown): Edges | null {
   const given = value as Partial<Edges> | null;
-  if (!given || !EDGE_KINDS.includes(given.x as Edge) || !EDGE_KINDS.includes(given.y as Edge)) return null;
+  if (!given || !SIDES.every((side) => EDGE_KINDS.includes(given[side] as Edge))) return null;
   const wind = { ...WIND };
   for (const key of ["speed", "density", "temperature"] as const) {
     const amount = Number(given.wind?.[key]);
     if (amount > 0 && Number.isFinite(amount)) wind[key] = amount;
   }
-  return { x: given.x as Edge, y: given.y as Edge, wind };
+  // Taken one edge at a time, so a pair that only half wraps is put right.
+  return SIDES.reduce((edges, side) => (given[side] === "wrap" ? edges : withEdge(edges, side, given[side] as Edge)), { ...edgesOf(), wind });
 }
