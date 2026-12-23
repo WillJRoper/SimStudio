@@ -145,7 +145,10 @@ export class GasSim {
   private erasePipeline: GPUComputePipeline;
   private eraseGroup: GPUBindGroup;
   private current = 0;
-  private clockPending = false;
+  private clockRead: Promise<void> | null = null;
+  private cost = { steps: 0, ms: 0 };
+  /** When the GPU last finished a batch of steps. */
+  private lastDone = 0;
   /** Counts replacements of the whole state, so a clock read begun before one is thrown away. */
   private epoch = 0;
   private physics = PLAIN;
@@ -393,6 +396,13 @@ export class GasSim {
   }
 
   /** Advance by `count` time steps. */
+  /** Take what the steps since the last asking cost: how many there were and the real time the GPU spent on them, in ms. */
+  takeCost(): { steps: number; ms: number } {
+    const cost = this.cost;
+    this.cost = { steps: 0, ms: 0 };
+    return cost;
+  }
+
   step(count = 1) {
     const { device } = this.gpu;
     const gx = this.nx / WORKGROUP;
@@ -423,6 +433,14 @@ export class GasSim {
       pass.end();
     }
     device.queue.submit([encoder.finish()]);
+    // Timed from when the GPU could start on these steps (it may still have been on the last batch) to when it finished them.
+    const asked = performance.now();
+    void device.queue.onSubmittedWorkDone().then(() => {
+      const done = performance.now();
+      this.cost.steps += count;
+      this.cost.ms += done - Math.max(asked, this.lastDone);
+      this.lastDone = done;
+    });
   }
 
   /** Apply one segment of a brush stroke to the gas, and with `particles` remove the particles under it. */
@@ -543,9 +561,17 @@ export class GasSim {
   }
 
   /** Refresh `time` and the count of particles the gas has made from the GPU. Cheap; skips if a read is already under way. */
-  async readClock() {
-    if (this.clockPending) return;
-    this.clockPending = true;
+  readClock(): Promise<void> {
+    return (this.clockRead ??= this.readClockNow().finally(() => (this.clockRead = null)));
+  }
+
+  /** The clock as it stands once everything asked of the GPU so far is done: a read under way may be from before that. */
+  async freshClock() {
+    await this.readClock();
+    await this.readClock();
+  }
+
+  private async readClockNow() {
     const epoch = this.epoch;
     const { device } = this.gpu;
     const encoder = device.createCommandEncoder();
@@ -555,7 +581,6 @@ export class GasSim {
     const params = new Float32Array(this.paramsRead.getMappedRange());
     const [dt, time, born] = [params[0], params[1], params[BORN]];
     this.paramsRead.unmap();
-    this.clockPending = false;
     if (epoch !== this.epoch) return;
     this.dt = dt;
     this.time = time;

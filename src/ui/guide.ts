@@ -42,7 +42,8 @@ export function tooltips() {
   addEventListener("pointerdown", hide, true);
   addEventListener("pointerover", (e) => {
     const el = e.pointerType === "mouse" ? (e.target as Element).closest<HTMLElement>("[title], [data-tip]") : null;
-    if (!el) return hide();
+    // A button whose menu is open has said what it does.
+    if (!el || el.getAttribute("aria-expanded") === "true") return hide();
     clearTimeout(waiting);
     // The browser's own tooltip would come up as well, so the title moves out of its reach.
     if (el.title) {

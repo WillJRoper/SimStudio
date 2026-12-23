@@ -779,7 +779,8 @@ main {
     position: absolute;
     top: 100%;
     right: 0;
-    z-index: 2;
+    /* Over the notices, which flash in the same corner. */
+    z-index: 4;
     flex-direction: column;
     align-items: stretch;
     gap: 0;
@@ -1014,11 +1015,71 @@ main {
   to { background: color-mix(in srgb, var(--red) 30%, var(--panel)); }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .notices p,
+  .notices p.warning {
+    animation-name: notice-still;
+  }
+}
+
+/* The same stay and the same going, without the blinking. */
+@keyframes notice-still {
+  0%, 90% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* Between about 900 and 1180 pixels the top bar has no room for its spacing: it closes up and drops its name. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .topbar {
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .wordmark {
+    display: none;
+  }
+
+  .links {
+    gap: 4px;
+    margin-left: 6px;
+    min-width: 0;
+  }
+
+  .divider {
+    margin: 0 2px;
+  }
+
+  /* A long scene name gives way before anything is pushed off the end. */
+  .links #scene {
+    flex: 0 1 auto;
+    min-width: 10ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1000px) {
+  .links {
+    gap: 0;
+  }
+
+  .links .divider {
+    display: none;
+  }
+
+  .links .text-button {
+    padding: 0 2px;
+  }
+
+  .topbar {
+    gap: 4px;
+    padding: 0 6px;
+  }
+}
+
 /* The list of notices so far: lines of prose, not menu words, so they wrap. */
 #notice-log + .menu-list {
   width: min(380px, 100vw);
-  max-height: 70vh;
-  overflow-y: auto;
 }
 
 #notice-log + .menu-list .text-button {
@@ -1353,6 +1414,8 @@ kbd {
   top: 14px;
   left: 14px;
   width: 330px;
+  /* Over the colourbars, which a short window brings up under it. */
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1959,7 +2022,8 @@ kbd {
   left: 14px;
   bottom: 14px;
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 8px 18px;
   padding: 8px 10px;
   font-size: 11px;
   cursor: pointer;
@@ -1971,9 +2035,10 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  width: 240px;
-  flex-shrink: 1;
-  min-width: 0;
+  flex: 1 1 240px;
+  max-width: 240px;
+  /* Narrower than this a name is all dots: the bars go onto a second row instead. */
+  min-width: 150px;
 }
 
 .colourbar-name {

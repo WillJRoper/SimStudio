@@ -143,6 +143,7 @@ export function readoutsPanel(panel: HTMLElement): (shown: Shown) => void {
     }
     ctx.globalAlpha = 1;
     const along = (value: number, [low, high]: readonly [number, number]) => (Math.log10(value) - low) / (high - low);
+    let wedge = false;
     // Where stars form: denser than the threshold, and colder than gas of that density can be and still hold itself up.
     // The colder limit rises in step with density, so it is a slope here.
     if (shown.dense && shown.coldPer > 0) {
@@ -166,7 +167,9 @@ export function readoutsPanel(panel: HTMLElement): (shown: Shown) => void {
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.restore();
-      write(ctx, "stars can form", W - left - 3, base - 18, "right", "--gold");
+      // Named just over its upper edge, clear of the corner's own words, and only if any of it is on the plot.
+      wedge = shown.dense < far;
+      if (wedge) write(ctx, "stars can form", W - left - 3, Math.max(26, Math.min(base - 20, y(shown.coldPer * far) - 6)), "right", "--gold");
     }
     // The four corners, in words.
     write(ctx, "hot, thin", left + 3, 12);
@@ -180,7 +183,7 @@ export function readoutsPanel(panel: HTMLElement): (shown: Shown) => void {
     write(ctx, thin, left, height - 3);
     write(ctx, `density → ${thick}`, W - left, height - 3, "right");
     const [cold, hot] = ends("temperature", PHASE.temperature);
-    diagram.note.textContent = `Each speck is gas at that density and temperature; stronger colour means more of it. Temperature runs up the side, from ${cold} to ${hot}. Gas moves down as it cools and right as it is squeezed.${shown.dense && shown.coldPer > 0 ? " Stars form only in the gold wedge: gas that is dense, and cold for its density, where it is also flowing together." : ""}`;
+    diagram.note.textContent = `Each speck is gas at that density and temperature; stronger colour means more of it. Temperature runs up the side, from ${cold} to ${hot}. Gas moves down as it cools and right as it is squeezed.${wedge ? " Stars form only in the gold wedge: gas that is dense, and cold for its density, where it is also flowing together." : ""}`;
   };
 
   const glance = (shown: Shown) => {
@@ -191,12 +194,13 @@ export function readoutsPanel(panel: HTMLElement): (shown: Shown) => void {
     const rate = (get: (s: Sums) => number) => rates(past, (i) => get(past[i])).at(-1)?.[1] ?? 0;
     const row = (name: string, value: string, extra = "") => `<div class="fact"><span>${name}</span><b>${value}</b>${extra}</div>`;
     const part = (title: string, rows: string[]) => `<div class="facts"><div class="plot-title">${title}</div>${rows.join("")}</div>`;
-    const baryons = last.gas + last.stars;
+    // Of the gas there has been, the share now in stars it made. Painted stars were never gas.
+    const once = last.gas + last.formed;
 
     const whole = [row("gas", tell("mass", last.gas), trend((s) => s.gas))];
     if (last.stars > 0) {
       whole.push(row("stars", tell("mass", last.stars), trend((s) => s.stars)));
-      whole.push(row("gas turned to stars", `${((100 * last.stars) / baryons).toFixed(last.stars / baryons < 0.1 ? 1 : 0)}%`));
+      if (last.formed > 0) whole.push(row("gas turned to stars", `${((100 * last.formed) / once).toFixed(last.formed / once < 0.1 ? 1 : 0)}%`));
       whole.push(row("stars forming at", tell("rate", rate((s) => s.stars))));
     }
     if (last.dark > 0) whole.push(row("dark matter", tell("mass", last.dark)));

@@ -6,6 +6,8 @@ import { within, type Grid, type Point } from "./edit";
 export interface Sums {
   gas: number;
   stars: number;
+  /** Of the stars, the mass the gas has made: those with a birthday. */
+  formed: number;
   dark: number;
   holes: number;
   motion: number;
@@ -14,7 +16,7 @@ export interface Sums {
 
 /** Add up a gas state and its particles. `cell` is the area of one grid cell. */
 export function sums(state: Float32Array, particles: Float32Array, cell: number): Sums {
-  const out = { gas: 0, stars: 0, dark: 0, holes: 0, motion: 0, heat: 0 };
+  const out = { gas: 0, stars: 0, formed: 0, dark: 0, holes: 0, motion: 0, heat: 0 };
   for (let k = 0; k < state.length; k += 4) {
     const moving = (0.5 * (state[k + 1] ** 2 + state[k + 2] ** 2)) / state[k];
     out.gas += state[k] * cell;
@@ -25,6 +27,7 @@ export function sums(state: Float32Array, particles: Float32Array, cell: number)
     const mass = particles[p + 4];
     out[particles[p + 5] === 1 ? "dark" : particles[p + 5] === 2 ? "holes" : "stars"] += mass;
     out.motion += 0.5 * mass * (particles[p + 2] ** 2 + particles[p + 3] ** 2);
+    if (particles[p + 5] === 0 && particles[p + 7] > 0) out.formed += mass;
   }
   return out;
 }
@@ -71,7 +74,7 @@ export interface Held extends Sums {
  * ponytail: the outline is not wrapped round a periodic box, so a region over an edge counts only its near side.
  */
 export function held(state: Float32Array, particles: Float32Array, grid: Grid, region: Point[], gamma: number): Held {
-  const out = { gas: 0, stars: 0, dark: 0, holes: 0, motion: 0, heat: 0, area: 0, temperature: 0, speed: 0 };
+  const out = { gas: 0, stars: 0, formed: 0, dark: 0, holes: 0, motion: 0, heat: 0, area: 0, temperature: 0, speed: 0 };
   const each = 1 / grid.cellsPerUnit;
   const span = (axis: 0 | 1, most: number) => [
     Math.max(0, Math.floor(Math.min(...region.map((p) => p[axis])) / each)),

@@ -49,9 +49,11 @@ export function edgesPanel(panel: HTMLElement, state: () => Edges, set: (side: S
     says.textContent = EDGE_KINDS.filter((kind) => SIDES.some((side) => edges[side] === kind)).map((kind) => `${kind}: ${EDGE_SAYS[kind]}`).join("\n");
     blown.hidden = !SIDES.some((side) => edges[side] === "wind");
     // Gravity follows the edges: a box that wraps both ways pulls as an endless grid of copies of itself.
-    gravity.textContent =
-      edges.left === "wrap" && edges.top === "wrap"
-        ? "Gravity: the box is one of an endless grid of copies, and only what is denser than average pulls."
+    const wrapped = [edges.left === "wrap", edges.top === "wrap"];
+    gravity.textContent = wrapped.every(Boolean)
+      ? "Gravity: the box is one of an endless grid of copies, and only what is denser than average pulls."
+      : wrapped.some(Boolean)
+        ? `Gravity: everything in the box pulls, and the pull carries round the ${wrapped[0] ? "left and right" : "top and bottom"} edges.`
         : "Gravity: the box stands alone in empty space, and everything in it pulls.";
   };
 }

@@ -54,6 +54,9 @@ export function menu(button: HTMLElement, items: () => Item[]) {
     // Under its button, and never off the right of the window.
     const at = button.getBoundingClientRect();
     list.style.top = `${at.bottom}px`;
+    // No taller than the room under the button: a long list scrolls.
+    list.style.maxHeight = `${innerHeight - at.bottom - 8}px`;
+    list.style.overflowY = "auto";
     list.style.left = `${Math.max(0, Math.min(at.left, innerWidth - list.offsetWidth))}px`;
     button.setAttribute("aria-expanded", "true");
     open = { list, button };

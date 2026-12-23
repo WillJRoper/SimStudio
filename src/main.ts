@@ -5,7 +5,7 @@ import icons from "../design/icons.json";
 import logoSvg from "../design/logo.svg?raw";
 import { cssGradient, MAP_NAMES, type MapName } from "./colourmaps";
 import { initGpu, type Gpu } from "./gpu";
-import { blankLayer, COMPONENTS, defaultRange, fitValues, PRESETS, startingLayers, type Component, type Layer, BRIGHTNESS_BAR } from "./layers";
+import { blankLayer, COMPONENTS, defaultRange, fitValues, PRESETS, startingLayers, type Component, type Layer, BRIGHTNESS_BAR, MOST_LAYERS } from "./layers";
 import { FieldRenderer } from "./render";
 import { runChecks } from "./sim/check";
 import { GasSim, PLAIN, type Physics, type Start } from "./sim/gas";
@@ -26,7 +26,7 @@ import { BINS, readoutsPanel } from "./ui/readouts";
 import { physicsPanel } from "./ui/physics";
 import { scalePanel } from "./ui/scale";
 import { edgesPanel } from "./ui/edges";
-import { edgeCode, edgesOf, soundEdges, withEdge, wraps, type Edge, type Edges } from "./edges";
+import { edgeCode, edgesOf, soundEdges, withEdge, wraps, type Edge, type Edges, type Side, WIND_ENDS, windLimits } from "./edges";
 import { logSlider, sliderHeld } from "./ui/slider";
 import { compact, SCALES, Units, type Kind, type Scale } from "./units";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
@@ -121,9 +121,16 @@ const layers = freshLayers();
 /** The first layer of a component, made if there is none. */
 function layerOf(component: Component): Layer {
   let layer = layers.find((each) => each.component === component);
-  if (!layer) layers.push((layer = blankLayer(component)));
+  if (layer) return layer;
+  layer = blankLayer(component);
+  // A full list makes room by giving up a layer that is switched off; with none to give, the new one goes unshown.
+  const spare = layers.findIndex((each) => !each.visible);
+  if (layers.length < MOST_LAYERS) layers.push(layer);
+  else if (spare >= 0) layers[spare] = layer;
   return layer;
 }
+/** The gas layer the eye is on: the topmost one shown in colour. */
+const gasInView = () => [...layers].reverse().find((each) => each.component === "gas" && each.visible && each.blend !== "brightness");
 /** Components the current scene contains. */
 const present = new Set<Component>(["gas"]);
 /** Density of a thin scatter of the scene's particles: where their maps start to show. */
@@ -248,7 +255,7 @@ barSwitch.onclick = () => toggleColourbar();
 const barRow = document.createElement("div");
 barRow.className = "part bar-switch";
 barRow.append(Object.assign(document.createElement("span"), { textContent: "colourbars" }), barSwitch);
-const showLayerRows = layersPanel($("layers"), layers, { resetRange, fit: fitRange, changed: () => showLayerState(), unit: layerUnit, restore: restoreLayers, full: () => notice("layers", "six layers is the most: remove one to add another") }, barRow);
+const showLayerRows = layersPanel($("layers"), layers, { resetRange, fit: fitRange, changed: () => showLayerState(), unit: layerUnit, restore: restoreLayers, refused: (why) => notice("held", why), full: () => notice("layers", "six layers is the most: remove one to add another") }, barRow);
 
 /** Bring every control and the colourbars in step with `layers`. */
 function showLayerState() {
@@ -260,14 +267,14 @@ function showLayerState() {
 
   // One colourbar per visible layer.
   // Top layer first, as the panel lists them.
-  const bars = layers.filter((layer) => layer.visible).reverse().map((layer) => {
+  const bars = layers.filter((layer) => layer.visible).slice(0, MOST_LAYERS).reverse().map((layer) => {
     const { component, property, map, log, range, blend } = layer;
     const [lo, hi] = range;
     const { label, per } = layerUnit(layer);
     const tick = (value: number) => (label ? compact(value * per) : format(value));
     const ticks = [0, 1, 2].map((k) => `<span>${tick(log ? lo * (hi / lo) ** (k / 2) : lo + ((hi - lo) * k) / 2)}</span>`);
     return `<div class="colourbar-item">
-      <div class="colourbar-name">${glyph(component)}<span>${component} ${property}${label ? ` (${label})` : ""}${blend === "brightness" ? ": brightness" : ""}</span></div>
+      <div class="colourbar-name">${glyph(component)}<span>${blend === "brightness" ? "brightness: " : ""}${component} ${property}${label ? ` (${label})` : ""}</span></div>
       <div class="colourbar-bar" style="background:${blend === "brightness" ? BRIGHTNESS_BAR : cssGradient(map)}"></div>
       <div class="colourbar-ticks">${ticks.join("")}</div>
     </div>`;
@@ -321,6 +328,7 @@ function sound(given: Record<string, unknown>): Partial<Physics> {
 /** Start the simulation from a gas state and particles, with these physics settings. */
 function begin(start: Start, settings: Physics) {
   sim!.setState(start);
+  [lowFor, backFor, crawling] = [0, 0, false];
   physics = settings;
   sim!.setPhysics(physics);
 
@@ -432,7 +440,17 @@ function closer(close: () => void) {
   cross.onclick = close;
   return cross;
 }
-for (const which of ["layers", "physics", "readouts", "scale", "edges"] as const) $(which).prepend(closer(() => togglePanel(which)));
+/** The panels over the canvas, and the top bar buttons that open them. */
+const PANELS = ["layers", "physics", "readouts", "scale", "edges"] as const;
+/** Close whichever panel is open, handing the keyboard back to its button. Says whether one was. */
+function closePanel() {
+  const open = PANELS.find((which) => !$(which).hidden);
+  if (!open) return false;
+  togglePanel(open);
+  $(`toggle-${open}`).focus();
+  return true;
+}
+for (const which of PANELS) $(which).prepend(closer(closePanel));
 $("toggle-layers").onclick = () => togglePanel("layers");
 $("toggle-scale").onclick = () => togglePanel("scale");
 $("toggle-edges").onclick = () => togglePanel("edges");
@@ -579,9 +597,12 @@ const TOUR: Stop[] = [
   { at: "#scene, #menu", say: "scene has ready-made examples, from a shock tube to merging galaxies." },
   { at: "#toggle-physics, #menu", say: "physics lists the processes at work, each with an on/off switch: gravity, cooling, star formation, black holes and feedback. Click a name for its settings." },
   { at: "#toggle-scale, #menu", say: "scale says what the box stands for, from a planetary system to a cluster of galaxies, so sizes, masses and times read in real units." },
-  { at: "#toggle-layers, #menu", say: "layers and readouts change what is drawn and plot energy and mass over time." },
+  { at: "#toggle-edges, #menu", say: "edges sets what each side of the box does: wrap round, let things out, bounce them back, or blow a wind in." },
+  { at: "#toggle-layers, #menu", say: "layers chooses what is drawn and in which colours. readouts has the numbers, and plots of star formation, black hole feeding and the state of the gas." },
+  { at: "#notice-log, #menu", say: "notices keeps the warnings and remarks that flash over the canvas, such as the time step collapsing or the first star forming." },
   ...(import.meta.env.DEV ? [{ at: "#lessons, #menu", say: "lessons walk through three experiments, a step at a time." }] : []),
-  { at: "#file", say: "file saves and opens your work, takes pictures and video, and brings this tour back." },
+  { at: "#file, #menu", say: "file saves and opens your work, and takes pictures and video." },
+  { at: "#help, #menu", say: "help brings this tour back, and lists the keys." },
 ];
 const KEY_HELP = `space  play or pause        .  step
 space + drag  pan           wheel or pinch  zoom
@@ -657,18 +678,12 @@ const STEPS_PER_SECOND = 240;
 const MOST_STEPS = 16;
 // One solver step is too short to see, so the step button takes about a tenth of a second of play.
 const STEPS_PER_PRESS = 24;
-// A time step this many times shorter than it has lately been is worth a warning. A scene's step shrinks
-// by itself as things fall together, but slowly; a blast or a hot brush drops it at once.
-const SLOWED = 5;
-// Readings of the clock, about ten a second, over which "lately" is averaged, and those skipped while a scene finds its feet.
-const LATELY = 100;
-const SETTLING = 10;
-/** The usual time step of late, as the average of its logarithm; how many readings it rests on; and for which load. */
-let usual = 0;
-let readings = 0;
-let usualIn = -1;
-/** Readings in a row that found the time step that short. */
+// A time step below this is a crawl, and worth a warning. Scenes left to themselves step at 5e-5 to 1e-3 in the
+// solver's units, whatever they stand for; a blast, a hot brush or a gale takes the step well under that.
+const TINY_STEP = 3.5e-5;
+/** Readings of the clock in a row, about ten a second, that found the time step that short, or found it recovered. */
 let lowFor = 0;
+let backFor = 0;
 let playing = false;
 let speed = 1;
 
@@ -684,25 +699,30 @@ function applyPlayback() {
   $("speed").innerHTML = keyed("speed", `×${speed}`);
 }
 
+/** What each status readout last said. They are rewritten only when they change, so a tooltip resting on one is left alone. */
+const said = new Map<string, string>();
+function say(id: string, html: string) {
+  if (said.get(id) === html) return;
+  said.set(id, html);
+  $(id).innerHTML = html;
+}
+
 function showTime() {
   // The time step is shown too: when it shrinks, the clock crawls, and this says why.
-  $("status-time").innerHTML = keyed("t", units.tell("time", sim?.time ?? 0, 3));
-  $("status-step").innerHTML = sim?.dt ? keyed("Δt", scale.width ? units.tell("time", sim.dt) : sim.dt.toExponential(1)) : "";
+  say("status-time", keyed("t", units.tell("time", sim?.time ?? 0, 3)));
+  say("status-step", sim?.dt ? keyed("Δt", scale.width ? units.tell("time", sim.dt) : sim.dt.toExponential(1)) : "");
   // Far below a quiet scene's step, something is very fast or very hot.
-  if (usualIn !== era) [readings, usualIn, lowFor] = [0, era, 0];
   const dt = playing ? (sim?.dt ?? 0) : 0;
   if (dt > 0) {
-    readings++;
-    if (readings === SETTLING) usual = Math.log(dt);
-    // One short step proves nothing: the first after an edit or a rewind is always short.
-    lowFor = readings > SETTLING && dt < Math.exp(usual) / SLOWED ? lowFor + 1 : 0;
-    if (readings > SETTLING) usual += (Math.log(dt) - usual) / LATELY;
+    // One short step proves nothing: the first after an edit or a rewind is always short. Nor does one long one.
+    lowFor = dt < TINY_STEP ? lowFor + 1 : 0;
+    backFor = dt > 2 * TINY_STEP ? backFor + 1 : 0;
+    if (!crawling && lowFor >= 4) {
+      crawling = true;
+      notice("step", "time step is tiny: something very fast or very hot is slowing the clock to a crawl", true);
+    } else if (crawling && backFor >= 4) crawling = false;
   }
-  const small = lowFor >= 4;
-  $("status-step").classList.toggle("warn", small);
-  // Said once as it falls. The average catches up in time, and a later drop is said again.
-  if (small && !crawling) notice("step", "time step has suddenly dropped fivefold: something very fast or very hot is slowing the clock", true);
-  crawling = small;
+  $("status-step").classList.toggle("warn", crawling);
   showTape();
   showLesson();
 }
@@ -779,15 +799,18 @@ addEventListener("keydown", (e) => {
     else void undo();
   }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+  // Space on a button or a list is a press of it, not of play.
+  if (e.code === "Space" && (e.target as Element).closest?.("button, select, input, [role=menu]")) return;
   if (e.code === "Space") {
     if (!spaceHeld) spacePanned = false;
     spaceHeld = true;
     canvas.classList.add("grab");
     e.preventDefault();
   } else if (e.key === "Escape") {
-    // Escape calls off a drag in progress; otherwise it drops the selection.
+    // Escape calls off a drag in progress; otherwise it drops the selection, and with none it closes the open panel.
     if (stroke) stroke = null;
-    else selection = null;
+    else if (selection) selection = null;
+    else closePanel();
     showPainting();
   } else if (e.key === ".") {
     $("step").click();
@@ -1101,18 +1124,21 @@ function showPainting() {
 }
 
 /** The gas layer as it was before the temperature brush was picked up. */
-let gasBefore: { visible: boolean; property: string; log: boolean; range: [number, number] } | null = null;
+let gasBefore: { layer: Layer; visible: boolean; property: string; log: boolean; range: [number, number] } | null = null;
 
 /** With the temperature brush in hand the canvas shows gas temperature, so its work can be seen; afterwards it shows what it did before. */
 function watchTemperature() {
-  const gas = layerOf("gas");
   if (tool() === "Temperature" && !gasBefore) {
-    gasBefore = { visible: gas.visible, property: gas.property, log: gas.log, range: [...gas.range] };
+    // The layer being looked at is the one that changes, not one lying under it or one only setting brightness.
+    const gas = gasInView() ?? layerOf("gas");
+    gasBefore = { layer: gas, visible: gas.visible, property: gas.property, log: gas.log, range: [...gas.range] };
     Object.assign(gas, { visible: true, property: "temperature" });
     resetRange(gas);
     showLayerState();
   } else if (tool() !== "Temperature" && gasBefore) {
-    Object.assign(gas, gasBefore);
+    const { layer, ...before } = gasBefore;
+    // Unless the layer has been removed since.
+    if (layers.includes(layer)) Object.assign(layer, before);
     gasBefore = null;
     showLayerState();
   }
@@ -1167,12 +1193,14 @@ function notice(about: string, text: string, warning = false) {
   // Kept for the notices menu, which counts those not yet looked at.
   noticeLog.unshift({ text, warning, time: units.tell("time", sim?.time ?? 0, 3) });
   noticeLog.length = Math.min(noticeLog.length, 30);
-  unread++;
+  unread = Math.min(unread + 1, noticeLog.length);
   unreadWarning ||= warning;
   showNoticeCount();
   // Pressing one puts it away.
   el.onclick = () => el.remove();
-  el.onanimationend = () => {
+  el.onanimationend = (e) => {
+    // The alarm's flashing ends long before the warning is done.
+    if (e.animationName !== "notice") return;
     el.remove();
     if (noticed.get(about) === el) noticed.delete(about);
   };
@@ -1225,6 +1253,8 @@ function reveal(component: Component) {
   const layer = layerOf(component);
   layer.visible = true;
   resetRange(layer);
+  // Stars the gas has just begun to make are few and far between: a narrower range lets them show over it.
+  if (component === "stars" && layer.property === "density" && sim!.gravity.born > 0) layer.range = [faint, 50 * faint];
   showLayerState();
 }
 
@@ -1259,6 +1289,7 @@ async function put(rows: number[][]) {
   const data = new Float32Array(placed.length * PARTICLE_FLOATS);
   placed.forEach((row, i) => data.set(row, i * PARTICLE_FLOATS));
   sim!.addParticles(data);
+  if (living !== null) living += Math.min(placed.length, data.length / PARTICLE_FLOATS);
   showCount();
   if (placed.some((row) => row[5] !== 1)) reveal("stars");
   if (placed.some((row) => row[5] === 1)) reveal("dark matter");
@@ -1330,11 +1361,13 @@ let era = 0;
 
 /** Copy the simulation as it is now. Nothing may step or paint it meanwhile. */
 async function capture(edit: boolean): Promise<Moment> {
+  // The clock on the page runs a little behind the solver: it is read afresh, to go with the state read next.
+  await sim!.freshClock();
   const time = sim!.time;
   // Both reads are asked for at once, before anything painted next can slip in between them.
   const [state, read] = await Promise.all([sim!.readState(), sim!.readParticles()]);
   const particles = read.slice();
-  return { time, state, particles, edit, sums: sums(state, particles, cell() ** 2) };
+  return { time, state, particles, edit, edges: structuredClone(edges), sums: sums(state, particles, cell() ** 2) };
 }
 
 /** Keep the simulation as it is now on the tape. `edit` marks it as the moment before an edit. */
@@ -1423,6 +1456,15 @@ function rewind(moment: Moment) {
   stroke = null;
   // The outline marks a place, and what was in it may not be there at another time.
   selection = null;
+  // The edges go back too, if they were other than they are.
+  if (JSON.stringify(moment.edges) !== JSON.stringify(edges)) {
+    edges = structuredClone(moment.edges);
+    box = { ...box, wrap: wraps(edges) };
+    sim.setState({ state: moment.state, particles: moment.particles, gamma: physics.gamma, gravity: physics.strength, edges });
+    sim.setPhysics(physics);
+    view = pan(view, 0, 0, canvas.clientWidth, canvas.clientHeight, box);
+    showEdgesState();
+  }
   sim.restore(moment.state, moment.particles, moment.time);
   applyPlayback();
   showTime();
@@ -1816,8 +1858,29 @@ const showScalePanel = scalePanel(
 // --- Edges -------------------------------------------------------------------
 
 /** Take up new edges without disturbing what is in the box or its clock. */
-async function setEdges(next: Edges) {
-  if (!sim || busy) return;
+/** Edges asked for and not yet taken up, and the scene or file they were asked of. */
+let wantedEdges: Edges | null = null;
+let wantedIn = -1;
+
+/** Change one edge. The change waits its turn if the simulation is being read, so no press is lost. */
+function askEdge(side: Side, edge: Edge) {
+  wantedEdges = withEdge(wantedEdges && wantedIn === era ? wantedEdges : edges, side, edge);
+  wantedIn = era;
+  showEdgesState();
+  void takeEdges();
+}
+
+async function takeEdges() {
+  if (!sim || !wantedEdges) return;
+  if (wantedIn !== era) return void (wantedEdges = null);
+  const later = () => void setTimeout(() => void takeEdges(), 50);
+  if (busy) return later();
+  // A change of edges is an edit: undo goes back to the edges as they were.
+  await remember(true);
+  if (busy) return later();
+  const next = wantedEdges;
+  if (!next) return;
+  wantedEdges = null;
   busy = true;
   try {
     const now = await capture(false);
@@ -1834,11 +1897,7 @@ async function setEdges(next: Edges) {
   showEdgesState();
 }
 
-const WIND_SLIDERS = [
-  { key: "speed", label: "speed", min: 0.1, max: 10 },
-  { key: "density", label: "density", min: 0.01, max: 300 },
-  { key: "temperature", label: "temperature", min: 0.01, max: 10 },
-] as const;
+const WIND_SLIDERS = (["speed", "density", "temperature"] as const).map((key) => ({ key, label: key, min: WIND_ENDS[key][0], max: WIND_ENDS[key][1] }));
 const windSliders = WIND_SLIDERS.map(({ key, label, min, max }) =>
   logSlider(
     label,
@@ -1850,10 +1909,10 @@ const windSliders = WIND_SLIDERS.map(({ key, label, min, max }) =>
       sim?.setWind(edges.wind);
       showEdgesState();
     },
-    { unit: () => units.of(key, Math.sqrt(min * max)) },
+    { hard: windLimits(key), unit: () => units.of(key, Math.sqrt(min * max)) },
   ),
 );
-const showEdgesPanel = edgesPanel($("edges"), () => edges, (side, edge: Edge) => void setEdges(withEdge(edges, side, edge)), windSliders.map((slider) => slider.row));
+const showEdgesPanel = edgesPanel($("edges"), () => (wantedEdges && wantedIn === era ? wantedEdges : edges), askEdge, windSliders.map((slider) => slider.row));
 
 function showEdgesState() {
   $("edges").hidden = !showEdges;
@@ -1917,12 +1976,8 @@ async function start() {
   let last = performance.now();
   /** Steps due but not yet taken; the fraction carries over to the next frame. */
   let owed = 0;
-  /** Steps taken since the status line last showed them, and the real time their frames took, in ms. */
-  let stepped = 0;
-  let spent = 0;
   const frame = (now: number) => {
     const elapsed = Math.min(0.05, (now - last) / 1000);
-    const before = last;
     last = now;
     if (stroke && !busy) paintStroke(elapsed);
     showRing();
@@ -1933,8 +1988,6 @@ async function start() {
     const steps = Math.min(Math.floor(owed), elapsed > 0.025 ? 2 : MOST_STEPS);
     if (playing && !busy) {
       sim!.step(steps);
-      stepped += steps;
-      spent += now - before;
     }
     owed = Math.min(owed - steps, 1);
     if (count++ % 6 === 0) {
@@ -1951,14 +2004,14 @@ async function start() {
       wantPicture = false;
       canvas.toBlob((blob) => blob && download(blob, "simulation.png"));
     }
-    $("status-zoom").innerHTML = keyed("zoom", `×${(fitScale() / view.scale).toFixed(1)}`);
+    say("status-zoom", keyed("zoom", `×${(fitScale() / view.scale).toFixed(1)}`));
     showRuler();
     frames++;
     if (now - since >= 500) {
-      if (import.meta.env.DEV) $("status-fps").innerHTML = keyed("fps", Math.round((frames * 1000) / (now - since)));
-      // Real time a step: the frames that stepped, shared among the steps they took.
-      $("status-wall").innerHTML = stepped ? keyed("wall", `${(spent / stepped).toPrecision(2)} ms/step`) : "";
-      stepped = spent = 0;
+      if (import.meta.env.DEV) say("status-fps", keyed("fps", Math.round((frames * 1000) / (now - since))));
+      // Real time a step, as the GPU took over them.
+      const cost = sim!.takeCost();
+      say("status-wall", playing && cost.steps ? keyed("wall", `${(cost.ms / cost.steps).toPrecision(2)} ms/step`) : "");
       frames = 0;
       since = now;
     }

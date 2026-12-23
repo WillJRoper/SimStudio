@@ -13,6 +13,8 @@ interface Does {
   changed(): void;
   /** The unit a layer's range reads in. */
   unit(layer: Layer): Shown;
+  /** Told why something typed was not taken. */
+  refused(why: string): void;
   /** Called when the list has just been filled to the most it can hold. */
   full(): void;
   /** Put every layer back as the scene started it. */
@@ -22,13 +24,16 @@ interface Does {
 // Pixels of drag along a colour bar that move a logarithmic end tenfold.
 const DECADE = 120;
 
-const tidy = (value: number) => String(Number(value.toPrecision(3)));
+const tidy = (value: number) => String(Number(value.toPrecision(3))).replace("e+", "e");
 
 /**
  * Build the panel inside `panel`, with `foot` kept at its end. Returns a
  * function that brings the cards up to date with `layers`.
  */
 export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot: HTMLElement): () => void {
+  /** A number for each layer, to name its controls by. */
+  const names = new WeakMap<Layer, number>();
+  let named = 0;
   /** The layer whose tray of colour maps is open. */
   let choosing: Layer | null = null;
   /** True while an end of a colour bar is being dragged: the cards stay as they are until it is let go. */
@@ -115,9 +120,13 @@ export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot
       input.setAttribute("aria-label", `${name}: ${side ? "top" : "bottom"} of range`);
       input.onchange = () => {
         const value = Number(input.value) / per;
-        // Nothing typed, or the same as the other end, is no range at all: the old value stays.
-        const sound = input.value.trim() !== "" && Number.isFinite(value) && value !== layer.range[1 - side];
-        if (sound && (!layer.log || value > 0)) layer.range[side] = value;
+        // Nothing typed, or the same as the other end, is no range at all: the old value stays, and says why.
+        const other = layer.range[1 - side];
+        if (input.value.trim() === "" || !Number.isFinite(value)) does.refused("a range end needs a number");
+        else if (layer.log && value <= 0) does.refused("a log scale cannot start at or below zero: switch to linear first");
+        else if (value === other) does.refused("the two ends of a range cannot be the same");
+        // Typed past the other end, the two change places, so the range still runs low to high.
+        else layer.range = [Math.min(value, other), Math.max(value, other)];
         does.changed();
       };
       return input;
@@ -240,6 +249,9 @@ export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot
     mix.append("blend", blend, says);
 
     el.append(head, strip, tray, range, cover, mix);
+    // Each control is named by its layer and its place in the card, to be found again after a rebuild.
+    if (!names.has(layer)) names.set(layer, ++named);
+    el.querySelectorAll<HTMLElement>("button, select, input").forEach((control, i) => (control.dataset.key = `${names.get(layer)}:${i}`));
     return el;
   }
 
@@ -271,14 +283,19 @@ export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot
     does.restore();
   });
   last.append(add, restore, foot);
+  last.querySelectorAll<HTMLElement>("button").forEach((control, i) => (control.dataset.key = `foot:${i}`));
 
   return () => {
     if (dragging) return;
-    // The cards are built afresh, so whatever had the keyboard is found again by its place.
-    const focused = [...panel.querySelectorAll("button, select, input")].indexOf(document.activeElement as Element);
+    // The cards are built afresh, so whatever had the keyboard is found again: the same control of the same layer.
+    const focused = panel.contains(document.activeElement) ? ((document.activeElement as HTMLElement).dataset.key ?? "") : null;
     add.disabled = layers.length >= MOST_LAYERS;
     // The cross in the corner is the page's, and stays.
     panel.replaceChildren(...panel.querySelectorAll(":scope > .panel-close"), ...layers.map(card).reverse(), last);
-    if (focused >= 0) (panel.querySelectorAll<HTMLElement>("button, select, input")[focused] ?? add).focus();
+    if (focused === null) return;
+    const shown = (el: HTMLElement | null) => (el && el.getClientRects().length ? el : null);
+    // If that control has gone (its tray shut, its layer removed), the layer's map button or the add button takes over.
+    const again = shown(panel.querySelector<HTMLElement>(`[data-key="${focused}"]`)) ?? shown(panel.querySelector<HTMLElement>(`[data-key^="${focused.split(":")[0]}:"].layer-map`));
+    (again ?? (add.disabled ? restore : add)).focus({ preventScroll: true });
   };
 }

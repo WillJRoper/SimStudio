@@ -1,9 +1,12 @@
 // The rewind tape's memory: moments of the simulation, thinned with age.
 
+import type { Edges } from "./edges";
 import type { Sums } from "./readouts";
 
 /** The simulation at one time. `edit` marks a moment kept because an edit came next. */
 export interface Moment {
+  /** What the edges of the box did then. */
+  edges: Edges;
   time: number;
   state: Float32Array<ArrayBuffer>;
   particles: Float32Array<ArrayBuffer>;

@@ -15,6 +15,9 @@ export type Edges = Record<Side, Edge> & {
 };
 
 const WIND = { speed: 1, density: 1, temperature: 0.05 };
+/** The ends of each wind slider, and how far past them a typed value may go. */
+export const WIND_ENDS = { speed: [0.1, 10], density: [0.01, 300], temperature: [0.01, 10] } as const;
+export const windLimits = (key: keyof typeof WIND_ENDS): [number, number] => [WIND_ENDS[key][0] / 100, WIND_ENDS[key][1] * 100];
 
 /** A box that wraps both ways, or is open on every side. */
 export function edgesOf(open = false): Edges {
@@ -43,7 +46,7 @@ export const EDGE_SAYS: Record<Edge, string> = {
   wrap: "what leaves here comes back in at the edge across the box, and that edge wraps too",
   open: "gas and particles that reach this edge leave for good",
   wall: "gas and particles bounce back off this edge",
-  wind: "gas blows in steadily through this edge",
+  wind: "gas blows in steadily through this edge; stars and dark matter that reach it leave",
 };
 
 /** Edges read from a file or a link, or null if they are not edges. */
@@ -53,7 +56,7 @@ export function soundEdges(value: unknown): Edges | null {
   const wind = { ...WIND };
   for (const key of ["speed", "density", "temperature"] as const) {
     const amount = Number(given.wind?.[key]);
-    if (amount > 0 && Number.isFinite(amount)) wind[key] = amount;
+    if (amount > 0 && Number.isFinite(amount)) wind[key] = Math.min(windLimits(key)[1], Math.max(windLimits(key)[0], amount));
   }
   // Taken one edge at a time, so a pair that only half wraps is put right.
   return SIDES.reduce((edges, side) => (given[side] === "wrap" ? edges : withEdge(edges, side, given[side] as Edge)), { ...edgesOf(), wind });

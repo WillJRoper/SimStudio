@@ -122,8 +122,9 @@ export class FieldRenderer {
         uniforms.push(-1, 0, 1, 0, 0, 0, 0, 0);
         continue;
       }
+      // The lowest layer has nothing beneath to add to, darken or brighten: it is simply drawn.
       const [lo, hi] = layer.log ? layer.range.map(Math.log10) : layer.range;
-      uniforms.push(PROPERTIES[layer.component].indexOf(layer.property), lo, hi, layer.log ? 1 : 0, COMPONENTS.indexOf(layer.component), layer.opacity, BLENDS.indexOf(layer.blend), 0);
+      uniforms.push(PROPERTIES[layer.component].indexOf(layer.property), lo, hi, layer.log ? 1 : 0, COMPONENTS.indexOf(layer.component), layer.opacity, l === 0 ? 0 : BLENDS.indexOf(layer.blend), 0);
     }
     const particles = shown.some((layer) => layer.component !== "gas");
     uniforms.push(faint, sim.time, shown.some((layer) => layer.component === "stars") ? 1 : 0, 0);

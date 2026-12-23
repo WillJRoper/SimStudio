@@ -51,8 +51,10 @@ export function logSlider(
       const kept = Math.min(hard[1], Math.max(hard[0], value));
       set(kept);
       const shown = unit?.() ?? { label: "", per: 1 };
-      if (kept !== value) held(`${label} can go no ${value > kept ? "higher" : "lower"} than ${compact(kept * shown.per)} ${shown.label}`.trim());
-    }
+      // The unit keeps to its number: a bare multiple is written before it.
+      const limit = shown.label === "×" ? `×${compact(kept * shown.per)}` : `${compact(kept * shown.per)}\u00a0${shown.label}`.trim();
+      if (kept !== value) held(`${label} can go no ${value > kept ? "higher" : "lower"} than ${limit}`);
+    } else held(`${label} needs a number above zero`);
     typed.blur();
     show();
   };
