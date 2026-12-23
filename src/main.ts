@@ -27,7 +27,7 @@ import { physicsPanel } from "./ui/physics";
 import { scalePanel } from "./ui/scale";
 import { edgesPanel } from "./ui/edges";
 import { edgeCode, edgesOf, soundEdges, wraps, type Edge, type Edges } from "./edges";
-import { logSlider } from "./ui/slider";
+import { logSlider, sliderHeld } from "./ui/slider";
 import { compact, SCALES, Units, type Kind, type Scale } from "./units";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
 
@@ -248,7 +248,7 @@ barSwitch.onclick = () => toggleColourbar();
 const barRow = document.createElement("div");
 barRow.className = "part bar-switch";
 barRow.append(Object.assign(document.createElement("span"), { textContent: "colourbars" }), barSwitch);
-const showLayerRows = layersPanel($("layers"), layers, { resetRange, fit: fitRange, changed: () => showLayerState(), unit: layerUnit, restore: restoreLayers }, barRow);
+const showLayerRows = layersPanel($("layers"), layers, { resetRange, fit: fitRange, changed: () => showLayerState(), unit: layerUnit, restore: restoreLayers, full: () => notice("layers", "six layers is the most: remove one to add another") }, barRow);
 
 /** Bring every control and the colourbars in step with `layers`. */
 function showLayerState() {
@@ -658,7 +658,11 @@ const MOST_STEPS = 16;
 // One solver step is too short to see, so the step button takes about a tenth of a second of play.
 const STEPS_PER_PRESS = 24;
 // A time step this small gets flagged in the status bar; quiet scenes sit near 1e-4.
-const SMALL_STEP = 2e-5;
+// A time step this many times shorter than the longest the scene has taken is worth remarking on.
+const SLOWED = 10;
+/** The longest time step since the scene or file was loaded, and which load that was. */
+let calm = 0;
+let calmIn = -1;
 let playing = false;
 let speed = 1;
 
@@ -679,11 +683,13 @@ function showTime() {
   $("status-time").innerHTML = keyed("t", units.tell("time", sim?.time ?? 0, 3));
   $("status-step").innerHTML = sim?.dt ? keyed("Δt", scale.width ? units.tell("time", sim.dt) : sim.dt.toExponential(1)) : "";
   // Far below a quiet scene's step, something is very fast or very hot.
-  const small = !!sim?.dt && sim.dt < SMALL_STEP;
+  if (calmIn !== era) [calm, calmIn] = [0, era];
+  calm = Math.max(calm, sim?.dt ?? 0);
+  const small = !!sim?.dt && sim.dt < calm / SLOWED;
   $("status-step").classList.toggle("warn", small);
   // Said once as it falls, and again only after it has well recovered.
-  if (small && !crawling) notice("step", "time step is tiny: something very fast or very hot is slowing the clock");
-  if (small || !sim?.dt || sim.dt > 4 * SMALL_STEP) crawling = small;
+  if (small && !crawling) notice("step", "time step has dropped more than tenfold: something very fast or very hot is slowing the clock");
+  if (small || !sim?.dt || sim.dt > (2 * calm) / SLOWED) crawling = small;
   showTape();
   showLesson();
 }
@@ -1127,6 +1133,8 @@ let crawling = false;
 let starred = false;
 /** The scene or file `starred` was last judged on: stars a file arrives with are not news. */
 let starredIn = -1;
+
+sliderHeld((text) => notice("held", text));
 
 function note(text: string) {
   $("status-note").textContent = text;

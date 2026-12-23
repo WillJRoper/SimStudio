@@ -8,6 +8,10 @@ export interface Shown {
   per: number;
 }
 
+/** Told when a typed value is past what a slider allows and has been brought back. */
+let held: (text: string) => void = () => {};
+export const sliderHeld = (tell: (text: string) => void) => void (held = tell);
+
 /**
  * A labelled slider on a log scale between its ends: its row, and a function
  * that brings it up to date. The number beside it can be typed over, and a
@@ -43,7 +47,12 @@ export function logSlider(
   typed.title = "Type a value: it can go past the ends of the slider";
   typed.onchange = () => {
     const value = Number(typed.value) / (unit?.().per ?? 1);
-    if (value > 0) set(Math.min(hard[1], Math.max(hard[0], value)));
+    if (value > 0) {
+      const kept = Math.min(hard[1], Math.max(hard[0], value));
+      set(kept);
+      const shown = unit?.() ?? { label: "", per: 1 };
+      if (kept !== value) held(`${label} can go no ${value > kept ? "higher" : "lower"} than ${compact(kept * shown.per)} ${shown.label}`.trim());
+    }
     typed.blur();
     show();
   };

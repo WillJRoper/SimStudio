@@ -542,7 +542,8 @@ main {
   margin: 0;
   appearance: none;
   background: linear-gradient(to right, var(--mint) var(--fill), color-mix(in srgb, var(--ink) 35%, transparent) var(--fill));
-  mask: repeating-linear-gradient(to right, #000 0 5px, transparent 5px 7px);
+  /* Whole segments only: the tiles stretch a little to fit. */
+  mask: linear-gradient(to right, #000 5px, transparent 5px) left / 7px 100% round;
   cursor: pointer;
 }
 

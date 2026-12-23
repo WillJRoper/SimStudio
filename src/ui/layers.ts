@@ -13,6 +13,8 @@ interface Does {
   changed(): void;
   /** The unit a layer's range reads in. */
   unit(layer: Layer): Shown;
+  /** Called when the list has just been filled to the most it can hold. */
+  full(): void;
   /** Put every layer back as the scene started it. */
   restore(): void;
 }
@@ -237,6 +239,7 @@ export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot
     does.resetRange(fresh);
     layers.splice(layers.map((layer) => layer.component).lastIndexOf("gas") + 1, 0, fresh);
     does.changed();
+    if (layers.length >= MOST_LAYERS) does.full();
   }, "text-button layer-add");
 
   const last = document.createElement("div");
