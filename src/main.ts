@@ -696,7 +696,9 @@ function applyPlayback() {
     showPainting();
   }
   $("play").textContent = playing ? "pause" : "play";
-  $("speed").innerHTML = keyed("speed", `×${speed}`);
+  say("speed", keyed("speed", `×${speed}`));
+  // Whether that speed is reached is judged afresh from here.
+  $("speed").classList.remove("warn");
 }
 
 /** What each status readout last said. They are rewritten only when they change, so a tooltip resting on one is left alone. */
@@ -1976,6 +1978,8 @@ async function start() {
   let last = performance.now();
   /** Steps due but not yet taken; the fraction carries over to the next frame. */
   let owed = 0;
+  /** Steps taken since the status line was last written. */
+  let taken = 0;
   const frame = (now: number) => {
     const elapsed = Math.min(0.05, (now - last) / 1000);
     last = now;
@@ -1988,6 +1992,7 @@ async function start() {
     const steps = Math.min(Math.floor(owed), elapsed > 0.025 ? 2 : MOST_STEPS);
     if (playing && !busy) {
       sim!.step(steps);
+      taken += steps;
     }
     owed = Math.min(owed - steps, 1);
     if (count++ % 6 === 0) {
@@ -2010,6 +2015,12 @@ async function start() {
     if (now - since >= 500) {
       if (import.meta.env.DEV) say("status-fps", keyed("fps", Math.round((frames * 1000) / (now - since))));
       // Real time a step, as the GPU took over them.
+      // A heavy scene cannot take steps as fast as a high speed asks: the button then says what it is getting.
+      const reached = taken / ((STEPS_PER_SECOND * (now - since)) / 1000);
+      const short = playing && !busy && reached < 0.8 * speed;
+      say("speed", keyed("speed", short ? `×${speed} (×${reached.toPrecision(2)} reached)` : `×${speed}`));
+      $("speed").classList.toggle("warn", short);
+      taken = 0;
       const cost = sim!.takeCost();
       say("status-wall", playing && cost.steps ? keyed("wall", `${(cost.ms / cost.steps).toPrecision(2)} ms/step`) : "");
       frames = 0;

@@ -1106,7 +1106,8 @@ main {
 }
 
 /* A time step small enough to stall the clock. */
-#status-step.warn {
+#status-step.warn,
+#speed.warn {
   color: var(--red);
   font-weight: 700;
 }
@@ -2035,8 +2036,9 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  flex: 1 1 240px;
-  max-width: 240px;
+  /* A width, not a flex basis: the strip is sized to fit its bars, and only a width counts in that. */
+  width: 240px;
+  flex-shrink: 1;
   /* Narrower than this a name is all dots: the bars go onto a second row instead. */
   min-width: 150px;
 }

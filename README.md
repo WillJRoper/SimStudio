@@ -21,7 +21,7 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Pan | space + drag, middle-button drag, two-finger drag |
 | Rewind | the strip beside `undo` is a tape: a mark for each moment kept while playing, sparser the older it is, taller before an edit. Click a mark to go back there. `undo` (ctrl or cmd + z) returns to before the last edit; `redo` (with shift) brings it back |
 | Keys | space plays or pauses, `.` steps, escape drops the selection. Tools: `p` pencil, `s` spray, `b` bucket, `e` eraser, `i` eyedropper, `t` stamp, `l` lasso, `x` box select, `m` move, `v` velocity, `r` spin, `h` temperature, `w` stir, `k` explode |
-| Run | `play`, `step` (a short burst) and speed (×0.25 to ×4) buttons, bottom left. The status bar shows the time and the solver's time step: fast or hot gas shrinks the step and the clock slows |
+| Run | `play`, `step` (a short burst) and speed (×0.25 to ×4) buttons, bottom left. When a heavy scene cannot step as fast as the speed asks, the button shows the speed reached. The status bar shows the time and the solver's time step: fast or hot gas shrinks the step and the clock slows |
 | Paint | drag on the canvas with the main button or one finger; `blank canvas` is the scene to start from |
 | Tool, material, options | tool column: material list (gas, stars, dark matter, black hole), then the tool grid, then the chosen tool's hint and settings |
 | Typed values | The number beside any slider can be typed over, and may go past the slider's ends |
