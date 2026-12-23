@@ -47,7 +47,7 @@ export const LESSONS: Lesson[] = [
   {
     name: "make stars",
     scene: "collapsing cloud",
-    physics: { cooling: false, forming: false, starHeat: false, starKick: false },
+    physics: { cooling: false, forming: false, starHeat: false, starKick: false, holeHeat: false },
     steps: [
       {
         say: "This cloud of gas is falling in under its own gravity. Press play: as it is squeezed it heats up, and the heat holds it up.",

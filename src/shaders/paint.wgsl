@@ -4,7 +4,7 @@ struct Brush {
   a: vec2f,         // start of the stroke segment, in box coordinates
   b: vec2f,         // end of it
   radius: f32,
-  mode: f32,        // 0 add gas, 1 set gas, 2 erase, 3 add a cloud centred on a, 4 warm or chill, 5 stir
+  mode: f32,        // 0 add gas, 1 set gas, 2 erase, 3 add a cloud centred on a, 4 warm or chill, 5 stir, 6 add lumpy gas
   density: f32,     // added at the centre (0, 3) or set (1); how far 4 goes towards its temperature; speed 5 adds
   temperature: f32, // pressure over density of painted gas, or that 4 brings the gas to
   hard: f32,        // above zero the brush is full strength right to its edge
@@ -46,13 +46,15 @@ fn gas(@builtin(global_invocation_id) id: vec3u) {
   if (soft > 0.0) {
     let rho = max(u.x, RHO_FLOOR);
     let heat = brush.temperature / (params.gamma - 1.0);
-    if (brush.mode == 0.0 || brush.mode == 3.0) {
+    if (brush.mode == 0.0 || brush.mode == 3.0 || brush.mode == 6.0) {
       // New gas arrives at rest, so momentum stays as it was.
       var extra = brush.density * soft;
       if (brush.mode == 3.0) {
         let a = brush.radius / 3.0;
         extra = brush.density / pow(1.0 + d * d / (a * a), 2.0) * (1.0 - smoothstep(0.8 * brush.radius, brush.radius, d));
       }
+      // A blast is lumpy from cell to cell: thrown out smooth, it breaks up along the lines of the grid instead.
+      if (brush.mode == 6.0) { extra *= 0.5 + fract(sin(dot(vec2f(id.xy), vec2f(12.9898, 78.233))) * 43758.5453); }
       u = u + vec4f(extra, 0.0, 0.0, extra * heat);
     } else if (brush.mode == 1.0) {
       // Painted gas keeps the motion of what it replaces.

@@ -63,7 +63,7 @@ const PROCESSES: Process[] = [
   },
   {
     name: "star formation",
-    about: "Gas that is dense, flowing together and too cold to hold itself up turns into stars, a share of it each time it could have fallen in on itself. Real clouds manage about 0.01.",
+    about: "Gas that is dense, flowing together and too cold to hold itself up turns into stars, a share of it each time it could have fallen in on itself. Real clouds manage about 0.01. A smaller share only delays the stars: how much gas they use up in the end is for feedback to decide.",
     key: "forming",
     sliders: [
       { label: "above density", min: 0.1, max: 1000, key: "dense", kind: "density" },

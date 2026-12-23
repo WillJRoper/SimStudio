@@ -16,10 +16,13 @@ function beside(box: HTMLElement, at: DOMRect, sides: string) {
   box.style.top = `${y}px`;
 }
 
+// How long the mouse rests on something before its tooltip shows, in milliseconds.
+const TIP_DELAY = 500;
+
 const visible = (el: Element) => (el as HTMLElement).getClientRects().length > 0;
 
 /**
- * Show every `title` on the page as a tooltip of our own, at once, when the mouse is over it.
+ * Show every `title` on the page as a tooltip of our own, once the mouse has rested on it a moment.
  * A title of the form "name (key): what it does" is set out as a heading, a key and a line.
  */
 export function tooltips() {
@@ -27,13 +30,20 @@ export function tooltips() {
   tip.className = "tip";
   tip.hidden = true;
   document.body.append(tip);
-  const hide = () => (tip.hidden = true);
+  let waiting = 0;
+  let hidden = 0;
+  const hide = () => {
+    clearTimeout(waiting);
+    if (!tip.hidden) hidden = performance.now();
+    tip.hidden = true;
+  };
 
   // A press is the end of wondering what the thing does.
   addEventListener("pointerdown", hide, true);
   addEventListener("pointerover", (e) => {
     const el = e.pointerType === "mouse" ? (e.target as Element).closest<HTMLElement>("[title], [data-tip]") : null;
     if (!el) return hide();
+    clearTimeout(waiting);
     // The browser's own tooltip would come up as well, so the title moves out of its reach.
     if (el.title) {
       el.dataset.tip = el.title;
@@ -55,8 +65,13 @@ export function tooltips() {
     } else {
       tip.textContent = el.dataset.tip!;
     }
-    tip.hidden = false;
-    beside(tip, el.getBoundingClientRect(), el.closest(".tools") ? "right below above" : "below above right left");
+    // Moving from one thing straight to the next, the tip follows at once; otherwise it waits for the mouse to rest.
+    const show = () => {
+      tip.hidden = false;
+      beside(tip, el.getBoundingClientRect(), el.closest(".tools") ? "right below above" : "below above right left");
+    };
+    if (!tip.hidden || performance.now() - hidden < 300) show();
+    else waiting = setTimeout(show, TIP_DELAY);
   });
   for (const event of ["pointerdown", "keydown", "wheel", "blur"]) addEventListener(event, hide, { passive: true });
 }

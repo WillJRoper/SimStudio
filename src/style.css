@@ -1592,6 +1592,14 @@ kbd {
 }
 
 
+/* The colourbars' own switch, across the foot of the layers panel. */
+.bar-switch {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule, color-mix(in srgb, var(--ink) 25%, transparent));
+}
+
 /* The colourbars: a strip along the bottom of the canvas, one bar a layer, read left to right. */
 .colourbar {
   left: 14px;

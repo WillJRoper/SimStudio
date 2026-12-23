@@ -129,7 +129,10 @@ export const SCENES: Scene[] = [
         vy += (0.25 / k) * Math.sin((k * x) / size + b);
       }
       // Lumpy from the start, so the eye has something to follow.
-      const rho = 0.01 + 4 * Math.exp(-r2 / (2 * size * size)) * (1 + 0.5 * (random() - 0.5));
+      let lumps = 1;
+      // Waves a few to the cloud, each running its own way.
+      for (const [k, a, b] of SWIRLS) lumps += 0.25 * Math.sin(((1.5 + k) * (x * Math.cos(a) + y * Math.sin(a))) / size + b);
+      const rho = 0.01 + 4 * Math.exp(-r2 / (2 * size * size)) * Math.max(0.2, lumps) * (1 + 0.5 * (random() - 0.5));
       return [rho, vx, vy, 0.02 * rho];
     },
   },
@@ -162,6 +165,8 @@ export const SCENES: Scene[] = [
     gravity: 1,
     open: true,
     logDensity: true,
+    // The gas that piles up where the two meet cools and makes a burst of new stars.
+    physics: { cooling: true, forming: true, starHeat: true, starKick: true },
     ranges: { density: [0.03, 30], temperature: [0, 1.5], speed: [0, 1.5] },
     at(x, y, box) {
       const { a, spread, at } = haloes(box, this.gravity!);

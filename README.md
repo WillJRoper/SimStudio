@@ -29,9 +29,9 @@ The solvers need a real GPU, so their checks (shock tube against the exact solut
 | Scene | `scene:` menu in the top bar |
 | Scale | `scale` says what the box stands for: a planetary system, a star-forming cloud, a galaxy, a galaxy cluster, or a typed width and mass. Lengths, masses, times and temperatures then read in real units; the solver is unchanged. Built-in scenes come with their own scale; a blank canvas takes yours |
 | File | `file` menu: `new` (blank canvas), `open…` and `save` (a `.simstudio` file holding everything), `save picture` (PNG), `record video`, `copy link` (the scene, physics settings and scale, not the paint) |
-| What is shown | `layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range (stars can be coloured by `age`, counted from when they formed; painted stars count from the start); the colourbars run along the bottom of the canvas, and clicking one opens the panel. Hiding them and the theme are under `help` |
+| What is shown | `layers` opens the panel to pick, per component (gas, dark matter, stars), the property, colour map, scale and range (stars can be coloured by `age`, counted from when they formed; painted stars count from the start); the colourbars run along the bottom of the canvas, and clicking one opens the panel, which also has the switch that hides or shows them. The theme is under `help` |
 | Readouts | `readouts` has two tabs. `at a glance`: masses, the share of gas turned to stars, rates, and what is under the cursor or in the selection (with whether gravity is winning there). `plots`: star formation and black hole feeding over time, and gas temperature against density. All read from the tape, so they lag a little while playing |
-| Help | Hover over any control for a tooltip. A tour of the page runs on the first visit; `help` and `file` bring it back. `help` also lists the keys |
+| Help | Rest the mouse on any control for a tooltip. A tour of the page runs on the first visit; `help` and `file` bring it back. `help` also lists the keys |
 
 ## Lessons, kiosk, deploying
 
@@ -64,7 +64,7 @@ Move, velocity and spin act on a disc under the pointer when nothing is selected
 
 ## Physics
 
-`physics` opens a list of the processes, each with an on/off switch. Clicking a name opens its sliders, and a value can be typed in place of dragging. A process that can do nothing as things stand (star formation without gravity, say) says so. Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` and `collapsing cloud` start with cooling, star formation and feedback on, and `feeding black hole` with cooling and black hole heat.
+`physics` opens a list of the processes, each with an on/off switch. Clicking a name opens its sliders, and a value can be typed in place of dragging. A process that can do nothing as things stand (star formation without gravity, say) says so. Each scene starts with gravity as the scene sets it and the rest off; `stellar nursery` and `collapsing cloud` start with cooling, star formation and feedback on, `galaxy merger` the same, and `feeding black hole` with cooling and black hole heat.
 
 | Tab | Does |
 |---|---|

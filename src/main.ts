@@ -181,6 +181,21 @@ const showLayerRows = layersPanel(
   layerUnit,
 );
 
+// Whether the colourbars show is set here too, with the rest of what is drawn.
+const barSwitch = document.createElement("button");
+barSwitch.className = "switch";
+barSwitch.setAttribute("role", "switch");
+barSwitch.setAttribute("aria-label", "colourbars");
+barSwitch.onclick = () => toggleColourbar();
+{
+  const row = document.createElement("div");
+  row.className = "part bar-switch";
+  const name = document.createElement("span");
+  name.textContent = "colourbars";
+  row.append(name, barSwitch);
+  $("layers").append(row);
+}
+
 /** Bring every control and the colourbars in step with `layers`. */
 function showLayerState() {
   for (const component of COMPONENTS) save(`map.${component}`, layers[component].map);
@@ -201,6 +216,8 @@ function showLayerState() {
   });
   $("colourbar").innerHTML = bars.join("");
   $("colourbar").hidden = !showColourbar || bars.length === 0;
+  barSwitch.textContent = showColourbar ? "on" : "off";
+  barSwitch.setAttribute("aria-checked", String(showColourbar));
   showPainting();
   $("layers").hidden = !showLayers;
   $("toggle-layers").setAttribute("aria-pressed", String(showLayers));
@@ -273,6 +290,7 @@ function loadScene() {
   era++;
   reseed();
   living = null;
+  holes = 0;
   // A scene that is over in a moment starts slowed down.
   speed = scene().speed ?? 1;
   applyPlayback();
@@ -546,8 +564,7 @@ else $("lessons").onclick = () => void ask("Lessons are coming soon.\n\nGuided w
 menu($("help"), () => [
   { label: "tour", run: () => tour(TOUR) },
   { label: "keys", run: () => void ask(KEY_HELP, "close", "") },
-  { label: "colourbar", checked: showColourbar, rule: true, run: toggleColourbar },
-  { label: `${theme === "dark" ? "light" : "dark"} theme`, run: toggleTheme },
+  { label: `${theme === "dark" ? "light" : "dark"} theme`, rule: true, run: toggleTheme },
 ]);
 
 // --- Playback --------------------------------------------------------------
@@ -1007,10 +1024,13 @@ function note(text: string) {
 
 /** Particles still in the box at the last moment kept; those that left through an open edge are not counted. */
 let living: number | null = null;
+/** Mass in black holes at the last moment kept. */
+let holes = 0;
 
 function showCount() {
   const count = living ?? sim!.particleCount;
-  $("status-grid").innerHTML = keyed("grid", `${sim!.nx}×${sim!.ny}`) + (count ? ` ${keyed("n", count)}` : "");
+  // Black holes grow out of sight, so their mass is given here.
+  $("status-grid").innerHTML = keyed("grid", `${sim!.nx}×${sim!.ny}`) + (count ? ` ${keyed("n", count)}` : "") + (holes ? ` ${keyed("black holes", units.tell("mass", holes, 3))}` : "");
 }
 
 /** Put a yes-or-no question to the user in a dialog over the canvas. */
@@ -1161,6 +1181,7 @@ async function remember(edit = false) {
     moments = moments.filter((each) => each.time <= moment.time);
     moments.push(moment);
     living = 0;
+    holes = moment.sums.holes;
     for (let k = 4; k < moment.particles.length; k += PARTICLE_FLOATS) if (moment.particles[k] > 0) living++;
     showCount();
     if (moments.length > KEEP) moments.splice(spare(moments.map((m) => m.time), moment.time, moments.map((m) => m.edit)), 1);
@@ -1298,7 +1319,7 @@ function beginStroke(at: Point) {
     void kept.then(async () => {
       const before = (await capture(false)).sums.heat;
       sim!.paint({ ...blast, mode: "warm", density: 20 });
-      sim!.paint({ ...blast, mode: "add", density: EJECTA });
+      sim!.paint({ ...blast, mode: "blast", density: EJECTA });
       reveal("gas");
       note(`explosion of ${units.tell("energy", (await capture(false)).sums.heat - before)}: press play`);
     });
