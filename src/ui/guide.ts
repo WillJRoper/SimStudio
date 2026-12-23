@@ -68,7 +68,11 @@ export function tooltips() {
     // Moving from one thing straight to the next, the tip follows at once; otherwise it waits for the mouse to rest.
     const show = () => {
       tip.hidden = false;
-      beside(tip, el.getBoundingClientRect(), el.closest(".tools") ? "right below above" : "below above right left");
+      const at = el.getBoundingClientRect();
+      // A layer's heading is a row of buttons with more rows of them above and below: its tips go out to the side of the panel.
+      const panel = el.closest(".layer-head")?.closest(".panel")?.getBoundingClientRect();
+      if (panel) beside(tip, new DOMRect(panel.left, at.top, panel.width, at.height), "right below above");
+      else beside(tip, at, el.closest(".tools") ? "right below above" : "below above right left");
     };
     if (!tip.hidden || performance.now() - hidden < 300) show();
     else waiting = setTimeout(show, TIP_DELAY);

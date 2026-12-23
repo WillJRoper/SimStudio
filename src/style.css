@@ -901,6 +901,8 @@ main {
     right: 0;
     bottom: 0;
     max-width: none;
+    /* Some of the canvas stays in view, to see what a setting does. */
+    max-height: 60%;
     border-width: 1px 0 0;
     width: auto;
     gap: 6px;
