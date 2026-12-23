@@ -327,6 +327,7 @@ function sound(given: Record<string, unknown>): Partial<Physics> {
 
 /** Start the simulation from a gas state and particles, with these physics settings. */
 function begin(start: Start, settings: Physics) {
+  const wide = sim!.bodySize > 1.5;
   sim!.bodySize = scene().bodies ?? 0;
   sim!.setState(start);
   [lowFor, backFor, crawling] = [0, 0, false];
@@ -352,6 +353,9 @@ function begin(start: Start, settings: Physics) {
   faint = 0.1 * (stars ? starMass / stars : count ? mass / count : PARTICLE_MASS) * sim!.cellsPerUnit ** 2;
   // Spread over a wide mark, a body is that much fainter at its middle.
   if (sim!.bodySize > 1.5) faint *= 0.4 / sim!.bodySize ** 2;
+  // In a scene of few bodies a painted star weighs as much as one of them, or it would be too faint to see.
+  if (sim!.bodySize > 1.5 && stars) options.grain = starMass / stars;
+  else if (wide) options.grain = PARTICLE_MASS;
   // Twice as fast as the particles start out, or as their own gravity can make them.
   fast = count ? 2 * Math.sqrt(motion / mass + (settings.gravity ? settings.strength : 0) * mass) || 2 : 2;
   showCount();
