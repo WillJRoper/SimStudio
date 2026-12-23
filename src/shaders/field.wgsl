@@ -7,7 +7,8 @@ struct Layer {
   logScale: f32,  // 1 when lo and hi are base-10 logarithms
   component: f32, // 0 gas, 1 dark matter, 2 stars
   opacity: f32,   // how strongly it covers what is beneath
-  spare: vec2f,
+  blend: f32,     // 0 over, 1 add, 2 multiply, 3 brightness
+  spare: f32,
 };
 
 // The most layers drawn; MOST_LAYERS in layers.ts.
@@ -111,6 +112,16 @@ fn shade(value: f32, layer: Layer, row: f32, overGas: bool) -> vec4f {
   return vec4f(textureSampleLevel(lut, lutSampler, at, 0.0).rgb, t);
 }
 
+// A layer's colour, and how far up its range it sits, put on what is beneath it as far as `amount`.
+fn blended(under: vec3f, layer: vec4f, amount: f32, blend: f32) -> vec3f {
+  if (blend == 1.0) { return under + layer.rgb * amount; }
+  if (blend == 2.0) { return mix(under, under * layer.rgb, amount); }
+  // Brightness: the foot of the range is dim but not lost, the top a little brighter than it was,
+  // and the middle lifted so that most of the picture is not left in the dark.
+  if (blend == 3.0) { return mix(under, under * mix(0.12, 1.3, pow(layer.a, 0.6)), amount); }
+  return mix(under, layer.rgb, amount);
+}
+
 @fragment
 fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let world = u.centre + (pos.xy - 0.5 * u.size) * u.scale;
@@ -123,7 +134,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let layer = u.layers[l];
     if (layer.property < 0.0) { continue; }
     if (layer.component == 0.0) {
-      colour = mix(colour, shade(gasValue(world, layer.property), layer, f32(l), false).rgb, layer.opacity);
+      colour = blended(colour, shade(gasValue(world, layer.property), layer, f32(l), false), layer.opacity, layer.blend);
       gasBelow = true;
       continue;
     }
@@ -134,7 +145,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     // wherever there is a particle, so they fade in with the density instead,
     // slowly enough that a lone particle shows as a soft spot, not a hard disc.
     let cover = select(smoothstep(0.0, 10.0 * u.faint, found.y), shaded.a, layer.property == 0.0);
-    colour = mix(colour, shaded.rgb, cover * layer.opacity);
+    colour = blended(colour, shaded, cover * layer.opacity, layer.blend);
   }
 
   // Black holes go on top, with the stars: a ring at the edge of the hole's

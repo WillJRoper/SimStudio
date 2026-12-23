@@ -19,6 +19,18 @@ export const PROPERTIES: Record<Component, string[]> = {
 // The most layers the shader draws.
 export const MOST_LAYERS = 6;
 
+/** How a layer is put on those beneath it, in the order the shader numbers them. */
+export const BLENDS = ["over", "add", "multiply", "brightness"] as const;
+export type Blend = (typeof BLENDS)[number];
+export const BLEND_SAYS: Record<Blend, string> = {
+  over: "covers what is beneath, as far as its opacity",
+  add: "adds its colours to those beneath, like light",
+  multiply: "darkens what is beneath, like ink",
+  brightness: "sets how bright the layers beneath are, low in its range to high, and adds no colour of its own",
+};
+/** The bar of a layer that only sets brightness. */
+export const BRIGHTNESS_BAR = "linear-gradient(to right, #000, #fff)";
+
 export interface Layer {
   component: Component;
   visible: boolean;
@@ -28,6 +40,7 @@ export interface Layer {
   range: [number, number];
   /** How strongly it covers what lies beneath, from 0 to 1. */
   opacity: number;
+  blend: Blend;
 }
 
 export type Layers = Layer[];
@@ -57,7 +70,7 @@ export function defaultRange(scene: Scene, component: Component, property: strin
 const HOUSE_MAP: Record<Component, MapName> = { gas: "viridis", "dark matter": "mint", stars: "ember" };
 
 /** A hidden layer showing a component's density. */
-export const blankLayer = (component: Component): Layer => ({ component, visible: false, property: "density", map: HOUSE_MAP[component], log: false, range: [0, 1], opacity: 1 });
+export const blankLayer = (component: Component): Layer => ({ component, visible: false, property: "density", map: HOUSE_MAP[component], log: false, range: [0, 1], opacity: 1, blend: "over" });
 
 /** One layer per component: gas at the bottom, stars on top. */
 export const startingLayers = (): Layers => COMPONENTS.map(blankLayer);

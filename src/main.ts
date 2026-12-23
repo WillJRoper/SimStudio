@@ -5,7 +5,7 @@ import icons from "../design/icons.json";
 import logoSvg from "../design/logo.svg?raw";
 import { cssGradient, MAP_NAMES, type MapName } from "./colourmaps";
 import { initGpu, type Gpu } from "./gpu";
-import { blankLayer, COMPONENTS, defaultRange, fitValues, PRESETS, startingLayers, type Component, type Layer } from "./layers";
+import { blankLayer, COMPONENTS, defaultRange, fitValues, PRESETS, startingLayers, type Component, type Layer, BRIGHTNESS_BAR } from "./layers";
 import { FieldRenderer } from "./render";
 import { runChecks } from "./sim/check";
 import { GasSim, PLAIN, type Physics, type Start } from "./sim/gas";
@@ -261,14 +261,14 @@ function showLayerState() {
   // One colourbar per visible layer.
   // Top layer first, as the panel lists them.
   const bars = layers.filter((layer) => layer.visible).reverse().map((layer) => {
-    const { component, property, map, log, range } = layer;
+    const { component, property, map, log, range, blend } = layer;
     const [lo, hi] = range;
     const { label, per } = layerUnit(layer);
     const tick = (value: number) => (label ? compact(value * per) : format(value));
     const ticks = [0, 1, 2].map((k) => `<span>${tick(log ? lo * (hi / lo) ** (k / 2) : lo + ((hi - lo) * k) / 2)}</span>`);
     return `<div class="colourbar-item">
-      <div class="colourbar-name">${glyph(component)}<span>${component} ${property}${label ? ` (${label})` : ""}</span></div>
-      <div class="colourbar-bar" style="background:${cssGradient(map)}"></div>
+      <div class="colourbar-name">${glyph(component)}<span>${component} ${property}${label ? ` (${label})` : ""}${blend === "brightness" ? ": brightness" : ""}</span></div>
+      <div class="colourbar-bar" style="background:${blend === "brightness" ? BRIGHTNESS_BAR : cssGradient(map)}"></div>
       <div class="colourbar-ticks">${ticks.join("")}</div>
     </div>`;
   });
@@ -657,12 +657,18 @@ const STEPS_PER_SECOND = 240;
 const MOST_STEPS = 16;
 // One solver step is too short to see, so the step button takes about a tenth of a second of play.
 const STEPS_PER_PRESS = 24;
-// A time step this small gets flagged in the status bar; quiet scenes sit near 1e-4.
-// A time step this many times shorter than the longest the scene has taken is worth remarking on.
-const SLOWED = 10;
-/** The longest time step since the scene or file was loaded, and which load that was. */
-let calm = 0;
-let calmIn = -1;
+// A time step this many times shorter than it has lately been is worth a warning. A scene's step shrinks
+// by itself as things fall together, but slowly; a blast or a hot brush drops it at once.
+const SLOWED = 5;
+// Readings of the clock, about ten a second, over which "lately" is averaged, and those skipped while a scene finds its feet.
+const LATELY = 100;
+const SETTLING = 10;
+/** The usual time step of late, as the average of its logarithm; how many readings it rests on; and for which load. */
+let usual = 0;
+let readings = 0;
+let usualIn = -1;
+/** Readings in a row that found the time step that short. */
+let lowFor = 0;
 let playing = false;
 let speed = 1;
 
@@ -683,13 +689,20 @@ function showTime() {
   $("status-time").innerHTML = keyed("t", units.tell("time", sim?.time ?? 0, 3));
   $("status-step").innerHTML = sim?.dt ? keyed("Δt", scale.width ? units.tell("time", sim.dt) : sim.dt.toExponential(1)) : "";
   // Far below a quiet scene's step, something is very fast or very hot.
-  if (calmIn !== era) [calm, calmIn] = [0, era];
-  calm = Math.max(calm, sim?.dt ?? 0);
-  const small = !!sim?.dt && sim.dt < calm / SLOWED;
+  if (usualIn !== era) [readings, usualIn, lowFor] = [0, era, 0];
+  const dt = playing ? (sim?.dt ?? 0) : 0;
+  if (dt > 0) {
+    readings++;
+    if (readings === SETTLING) usual = Math.log(dt);
+    // One short step proves nothing: the first after an edit or a rewind is always short.
+    lowFor = readings > SETTLING && dt < Math.exp(usual) / SLOWED ? lowFor + 1 : 0;
+    if (readings > SETTLING) usual += (Math.log(dt) - usual) / LATELY;
+  }
+  const small = lowFor >= 4;
   $("status-step").classList.toggle("warn", small);
-  // Said once as it falls, and again only after it has well recovered.
-  if (small && !crawling) notice("step", "time step has dropped more than tenfold: something very fast or very hot is slowing the clock");
-  if (small || !sim?.dt || sim.dt > (2 * calm) / SLOWED) crawling = small;
+  // Said once as it falls. The average catches up in time, and a later drop is said again.
+  if (small && !crawling) notice("step", "time step has suddenly dropped fivefold: something very fast or very hot is slowing the clock", true);
+  crawling = small;
   showTape();
   showLesson();
 }
@@ -1107,6 +1120,33 @@ function watchTemperature() {
 
 let noteTimer = 0;
 /** A passing remark in the status bar. */
+/** Notices so far, newest first, each with the simulation time it came at. */
+const noticeLog: { text: string; warning: boolean; time: string }[] = [];
+let unread = 0;
+let unreadWarning = false;
+
+function showNoticeCount() {
+  $("notice-log").textContent = unread ? `notices (${unread})` : "notices";
+  $("notice-log").classList.toggle("unread", unread > 0);
+  $("notice-log").classList.toggle("warned", unreadWarning);
+}
+menu($("notice-log"), () =>
+  noticeLog.length
+    ? [
+        ...noticeLog.map((each) => ({ label: `${each.warning ? "WARNING! " : ""}${each.text}\nat t = ${each.time}`, tone: each.warning ? "warning" : "", run: () => {} })),
+        { label: "clear", rule: true, run: () => void (noticeLog.length = 0) },
+      ]
+    : [{ label: "nothing to report yet", run: () => {} }],
+);
+// Opening the list counts as having read it.
+const openNoticeLog = $("notice-log").onclick!;
+$("notice-log").onclick = (e) => {
+  unread = 0;
+  unreadWarning = false;
+  showNoticeCount();
+  openNoticeLog.call($("notice-log"), e);
+};
+
 /** Notices on show, by what they are about, so one thing is said once. */
 const noticed = new Map<string, HTMLElement>();
 
@@ -1114,10 +1154,22 @@ const noticed = new Map<string, HTMLElement>();
  * Flash a notice in the corner of the canvas: something the simulation did that is worth knowing.
  * What the visitor's own hand just did is told by `note`, down beside the controls.
  */
-function notice(about: string, text: string) {
+function notice(about: string, text: string, warning = false) {
   noticed.get(about)?.remove();
   const el = document.createElement("p");
   el.textContent = text;
+  if (warning) {
+    el.className = "warning";
+    const flag = document.createElement("b");
+    flag.textContent = "WARNING! ";
+    el.prepend(flag);
+  }
+  // Kept for the notices menu, which counts those not yet looked at.
+  noticeLog.unshift({ text, warning, time: units.tell("time", sim?.time ?? 0, 3) });
+  noticeLog.length = Math.min(noticeLog.length, 30);
+  unread++;
+  unreadWarning ||= warning;
+  showNoticeCount();
   // Pressing one puts it away.
   el.onclick = () => el.remove();
   el.onanimationend = () => {
@@ -1202,7 +1254,7 @@ async function put(rows: number[][]) {
       else limitKept = true;
     }
     busy = wasBusy;
-    if (placed.length > sim!.room) notice("room", "no room for more particles");
+    if (placed.length > sim!.room) notice("room", "no room for more particles", true);
   }
   const data = new Float32Array(placed.length * PARTICLE_FLOATS);
   placed.forEach((row, i) => data.set(row, i * PARTICLE_FLOATS));
@@ -1329,6 +1381,8 @@ async function remember(edit = false) {
 // The readouts are drawn from the tape: its totals over time, and its latest moment.
 let readoutsOpen = false;
 const drawReadouts = readoutsPanel($("readouts"));
+// Gas forms stars only when it cannot hold itself up across this many cells; JEANS_CELLS in gas_common.wgsl.
+const JEANS_CELLS = 4;
 function showReadouts(last = moments.at(-1)) {
   $("readouts").hidden = !readoutsOpen;
   $("toggle-readouts").setAttribute("aria-pressed", String(readoutsOpen));
@@ -1343,6 +1397,7 @@ function showReadouts(last = moments.at(-1)) {
     spot: region && { name: selection ? "in the selection" : "under the cursor", held: held(last.state, last.particles, grid, region, physics.gamma), selected: !!selection },
     gravity: physics.gravity ? physics.strength : 0,
     dense: physics.forming ? physics.dense : null,
+    coldPer: physics.gravity ? (physics.strength * JEANS_CELLS) / (physics.gamma * sim.cellsPerUnit) : 0,
     tell: (kind, value) => units.tell(kind, value),
   });
 }

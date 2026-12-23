@@ -5,6 +5,8 @@ export interface Item {
   label: string;
   checked?: boolean;
   rule?: boolean;
+  /** A class for the line, to set it apart. */
+  tone?: string;
   run: () => void;
 }
 
@@ -38,7 +40,7 @@ export function menu(button: HTMLElement, items: () => Item[]) {
     list.setAttribute("role", "menu");
     for (const item of items()) {
       const line = document.createElement("button");
-      line.className = item.rule ? "text-button rule" : "text-button";
+      line.className = `text-button${item.rule ? " rule" : ""}${item.tone ? ` ${item.tone}` : ""}`;
       line.setAttribute("role", "menuitem");
       // The current choice is marked the way a terminal menu marks it.
       line.textContent = `${item.checked ? "•" : " "} ${item.label}`;

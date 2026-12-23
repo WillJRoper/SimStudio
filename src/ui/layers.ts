@@ -2,7 +2,7 @@
 
 import { cssGradient, MAP_NAMES, type MapName } from "../colourmaps";
 import type { Shown } from "./slider";
-import { blankLayer, COMPONENTS, MOST_LAYERS, PROPERTIES, type Component, type Layer, type Layers } from "../layers";
+import { blankLayer, BLEND_SAYS, BLENDS, BRIGHTNESS_BAR, COMPONENTS, MOST_LAYERS, PROPERTIES, type Blend, type Component, type Layer, type Layers } from "../layers";
 
 interface Does {
   /** Put a layer's range back to the scene's default for what it shows. */
@@ -98,7 +98,7 @@ export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot
     // Its colour bar: click for the other colour maps, drag an end to stretch the range.
     const bar = document.createElement("button");
     bar.className = "layer-bar";
-    bar.style.background = cssGradient(layer.map);
+    bar.style.background = layer.blend === "brightness" ? BRIGHTNESS_BAR : cssGradient(layer.map);
     bar.title = "Click to choose a colour map. Drag the left or right end sideways to move that end of the range";
     bar.setAttribute("aria-label", `${name}: colour map, ${layer.map}`);
     bar.setAttribute("aria-expanded", String(choosing === layer));
@@ -160,6 +160,8 @@ export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot
     pick.setAttribute("aria-expanded", String(choosing === layer));
     const strip = document.createElement("div");
     strip.className = "layer-strip";
+    // A layer that only sets brightness has no colours to choose.
+    pick.hidden = layer.blend === "brightness";
     strip.append(bar, pick);
 
     const scale = button(layer.log ? "log" : "linear", "Switch between a logarithmic and a linear scale", () => {
@@ -225,19 +227,39 @@ export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot
     cover.className = "layer-opacity";
     cover.append("opacity", opacity, amount);
 
-    el.append(head, strip, tray, range, cover);
+    const blend = select(BLENDS, layer.blend, `${name}: how it combines with the layers beneath`, (value) => {
+      layer.blend = value as Blend;
+      if (value === "brightness") choosing = choosing === layer ? null : choosing;
+      does.changed();
+    });
+    blend.title = BLEND_SAYS[layer.blend];
+    const mix = document.createElement("label");
+    mix.className = "layer-blend";
+    const says = document.createElement("span");
+    says.textContent = BLEND_SAYS[layer.blend];
+    mix.append("blend", blend, says);
+
+    el.append(head, strip, tray, range, cover, mix);
     return el;
   }
 
   const add = button("+ add layer", "Add another layer: a second property of the gas, say, over the first", () => {
-    // A property of the gas not yet shown, in a colour map not yet used, half see-through over the gas
-    // already there and under the stars and dark matter.
+    // A property of the gas not yet shown, in a colour map not yet used, under the stars and dark matter.
+    // Beside a lone gas layer it goes beneath, and that layer turns to setting its brightness: the pair
+    // reads at once as colour from one property and brightness from the other. Otherwise it lies half
+    // see-through over the gas already there.
     const fresh = blankLayer("gas");
     fresh.property = PROPERTIES.gas.find((each) => !layers.some((layer) => layer.component === "gas" && layer.property === each)) ?? "density";
     fresh.map = MAP_NAMES.find((each) => !layers.some((layer) => layer.map === each)) ?? fresh.map;
-    Object.assign(fresh, { visible: true, opacity: layers.some((layer) => layer.visible) ? 0.5 : 1 });
+    const gas = layers.filter((layer) => layer.component === "gas" && layer.visible);
+    const lone = gas.length === 1 && gas[0].blend === "over" ? gas[0] : null;
+    Object.assign(fresh, { visible: true, opacity: lone || !layers.some((layer) => layer.visible) ? 1 : 0.5 });
     does.resetRange(fresh);
-    layers.splice(layers.map((layer) => layer.component).lastIndexOf("gas") + 1, 0, fresh);
+    if (lone) {
+      lone.blend = "brightness";
+      lone.opacity = 1;
+      layers.splice(layers.indexOf(lone), 0, fresh);
+    } else layers.splice(layers.map((layer) => layer.component).lastIndexOf("gas") + 1, 0, fresh);
     does.changed();
     if (layers.length >= MOST_LAYERS) does.full();
   }, "text-button layer-add");

@@ -1,6 +1,6 @@
 import { lut } from "./colourmaps";
 import type { Gpu } from "./gpu";
-import { COMPONENTS, MOST_LAYERS, PROPERTIES, type Layers } from "./layers";
+import { COMPONENTS, MOST_LAYERS, PROPERTIES, type Layers, BLENDS } from "./layers";
 import fieldShader from "./shaders/field.wgsl?raw";
 import mapShader from "./shaders/maps.wgsl?raw";
 import type { GasSim } from "./sim/gas";
@@ -123,7 +123,7 @@ export class FieldRenderer {
         continue;
       }
       const [lo, hi] = layer.log ? layer.range.map(Math.log10) : layer.range;
-      uniforms.push(PROPERTIES[layer.component].indexOf(layer.property), lo, hi, layer.log ? 1 : 0, COMPONENTS.indexOf(layer.component), layer.opacity, 0, 0);
+      uniforms.push(PROPERTIES[layer.component].indexOf(layer.property), lo, hi, layer.log ? 1 : 0, COMPONENTS.indexOf(layer.component), layer.opacity, BLENDS.indexOf(layer.blend), 0);
     }
     const particles = shown.some((layer) => layer.component !== "gas");
     uniforms.push(faint, sim.time, shown.some((layer) => layer.component === "stars") ? 1 : 0, 0);

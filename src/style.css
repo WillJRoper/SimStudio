@@ -7,6 +7,7 @@
   --ink: #f6f0e4;
   --mute: #a3aeb3;
   --coral: #e06b4a;
+  --red: #ff5b4f;
   --mint: #7fc7b6;
   --gold: #d6b33e;
   --on-accent: #10181d;
@@ -14,6 +15,7 @@
 }
 
 :root[data-theme="light"] {
+  --red: #c81e1e;
   --ground: #e3dac6;
   --panel: #f6f0e4;
   --well: #fcf9f1;
@@ -535,6 +537,22 @@ main {
   color: var(--ink);
 }
 
+.layer-blend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--mute);
+}
+
+.layer-blend select {
+  flex: none;
+}
+
+.layer-blend span {
+  font-size: 11px;
+  line-height: 1.3;
+}
+
 /* Segments like the other sliders: mint up to the value, grey beyond. */
 .layer-opacity input {
   flex: 1;
@@ -959,12 +977,29 @@ main {
 .notices p {
   margin: 0;
   padding: 6px 10px;
-  border: 1px solid var(--coral);
-  border-left-width: 4px;
+  border: 1px solid var(--ink);
+  border-left: 4px solid var(--mint);
   background: var(--panel);
   color: var(--ink);
   cursor: pointer;
   animation: notice 7s forwards;
+}
+
+/* A warning is louder and stays longer. */
+.notices p.warning {
+  padding: 8px 12px;
+  border: 2px solid var(--red);
+  border-left-width: 8px;
+  font-size: 13px;
+  animation: notice 7s forwards, alarm 0.5s 6 alternate;
+  animation-duration: 15s, 0.5s;
+}
+
+.notices p.warning b {
+  display: block;
+  color: var(--red);
+  font-size: 15px;
+  letter-spacing: 0.08em;
 }
 
 /* In at once with a blink to catch the eye, then away. */
@@ -975,9 +1010,44 @@ main {
   100% { opacity: 0; }
 }
 
+@keyframes alarm {
+  to { background: color-mix(in srgb, var(--red) 30%, var(--panel)); }
+}
+
+/* The list of notices so far: lines of prose, not menu words, so they wrap. */
+#notice-log + .menu-list {
+  width: min(380px, 100vw);
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+#notice-log + .menu-list .text-button {
+  height: auto;
+  /* Lines that wrap start under the first, past the menu's mark. */
+  padding: 4px 1ch 4px 3ch;
+  text-indent: -2ch;
+  white-space: pre-wrap;
+}
+
+#notice-log + .menu-list .warning {
+  color: var(--red);
+  font-weight: 700;
+}
+
+/* Notices not yet looked at are counted on the button that lists them. */
+.topbar #notice-log.unread {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.topbar #notice-log.warned {
+  color: var(--red);
+}
+
 /* A time step small enough to stall the clock. */
 #status-step.warn {
-  color: var(--coral);
+  color: var(--red);
+  font-weight: 700;
 }
 
 /* --- Terminal feel: dim frames, bright text, inverse video for what is on. --- */

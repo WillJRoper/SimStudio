@@ -20,6 +20,8 @@ export interface Shown {
   gravity: number;
   /** The density above which stars form, when they do. */
   dense: number | null;
+  /** The temperature, per unit of density, below which gas there is cold enough to form them. */
+  coldPer: number;
   tell: (kind: Kind, value: number) => string;
 }
 
@@ -141,12 +143,30 @@ export function readoutsPanel(panel: HTMLElement): (shown: Shown) => void {
     }
     ctx.globalAlpha = 1;
     const along = (value: number, [low, high]: readonly [number, number]) => (Math.log10(value) - low) / (high - low);
-    // Where stars form: to the right of this line.
-    if (shown.dense) {
-      const x = left + along(shown.dense, PHASE.density) * w;
+    // Where stars form: denser than the threshold, and colder than gas of that density can be and still hold itself up.
+    // The colder limit rises in step with density, so it is a slope here.
+    if (shown.dense && shown.coldPer > 0) {
+      const x = (density: number) => left + along(density, PHASE.density) * w;
+      const y = (temperature: number) => base - along(temperature, PHASE.temperature) * h;
+      const far = 10 ** PHASE.density[1];
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, 2, w, h);
+      ctx.clip();
+      ctx.beginPath();
+      ctx.moveTo(x(shown.dense), base + 1);
+      ctx.lineTo(x(shown.dense), y(shown.coldPer * shown.dense));
+      ctx.lineTo(x(far), y(shown.coldPer * far));
+      ctx.lineTo(x(far), base + 1);
+      ctx.globalAlpha = 0.18;
       ctx.fillStyle = colour("--gold");
-      ctx.fillRect(x, 2, 1, h);
-      write(ctx, "stars can form →", x - 4, 26, "right", "--gold");
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = colour("--gold");
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+      write(ctx, "stars can form", W - left - 3, base - 18, "right", "--gold");
     }
     // The four corners, in words.
     write(ctx, "hot, thin", left + 3, 12);
@@ -160,7 +180,7 @@ export function readoutsPanel(panel: HTMLElement): (shown: Shown) => void {
     write(ctx, thin, left, height - 3);
     write(ctx, `density → ${thick}`, W - left, height - 3, "right");
     const [cold, hot] = ends("temperature", PHASE.temperature);
-    diagram.note.textContent = `Each speck is gas at that density and temperature; stronger colour means more of it. Temperature runs up the side, from ${cold} to ${hot}. Gas moves down as it cools and right as it is squeezed.`;
+    diagram.note.textContent = `Each speck is gas at that density and temperature; stronger colour means more of it. Temperature runs up the side, from ${cold} to ${hot}. Gas moves down as it cools and right as it is squeezed.${shown.dense && shown.coldPer > 0 ? " Stars form only in the gold wedge: gas that is dense, and cold for its density, where it is also flowing together." : ""}`;
   };
 
   const glance = (shown: Shown) => {
