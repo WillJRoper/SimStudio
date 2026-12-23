@@ -800,6 +800,10 @@ main {
   }
 
   /* Tools become one scrolling row under the canvas. */
+}
+
+/* Below this the tools go under the canvas: phones either way up. A small desktop window keeps its side column. */
+@media (max-width: 700px), (max-height: 480px) {
   main {
     flex-direction: column;
   }
@@ -1386,7 +1390,7 @@ kbd {
   cursor: default;
 }
 
-@media (max-width: 900px), (max-height: 480px) {
+@media (max-width: 700px), (max-height: 480px) {
   .tape {
     flex: 1;
     width: auto;
@@ -1396,7 +1400,7 @@ kbd {
 }
 
 /* Narrow status bar: no bars between segments, and the tape takes what is left. */
-@media (max-width: 900px), (max-height: 480px) {
+@media (max-width: 700px), (max-height: 480px) {
   .status {
     overflow: hidden;
   }
@@ -1489,7 +1493,7 @@ kbd {
   stroke-width: 1.2;
 }
 
-@media (max-width: 900px), (max-height: 480px) {
+@media (max-width: 700px), (max-height: 480px) {
   .readouts {
     top: auto;
     left: 0;
@@ -1503,7 +1507,7 @@ kbd {
 }
 
 /* Narrow screens: the tape gets a row of its own under the buttons. */
-@media (max-width: 900px), (max-height: 480px) {
+@media (max-width: 700px), (max-height: 480px) {
   .status {
     height: auto;
     flex-wrap: wrap;
@@ -1522,7 +1526,7 @@ kbd {
   }
 }
 
-@media (max-width: 900px), (max-height: 480px) {
+@media (max-width: 700px), (max-height: 480px) {
   /* Undo and the tape share the second row. */
   .status::after {
     content: "";
@@ -1631,7 +1635,7 @@ kbd {
   color: var(--mute);
 }
 
-@media (max-width: 900px), (max-height: 480px) {
+@media (max-width: 700px), (max-height: 480px) {
   .lesson {
     left: 0;
     right: 0;
@@ -2007,7 +2011,7 @@ kbd {
   opacity: 1;
 }
 
-@media (max-width: 900px), (max-height: 480px) {
+@media (max-width: 700px), (max-height: 480px) {
   .process-body p:not(.idle) {
     display: none;
   }
@@ -2071,7 +2075,7 @@ kbd {
   color: var(--mute);
 }
 
-@media (max-width: 900px), (max-height: 480px) {
+@media (max-width: 700px), (max-height: 480px) {
   .colourbar {
     left: 8px;
     bottom: 8px;
@@ -2088,7 +2092,7 @@ kbd {
 /* A phone on its side: too short to stack everything, so the tools stand in a column beside the canvas,
    the time controls keep to one row, and panels open as a sheet down the right. */
 /* On a phone the tool options keep their own row above the tools, and stay put while the tools scroll. */
-@media (max-width: 900px), (max-height: 480px) {
+@media (max-width: 700px), (max-height: 480px) {
   .tools {
     display: grid;
     grid-template-columns: max-content max-content;
@@ -2210,7 +2214,7 @@ kbd {
 
 /* A small desktop window has the folded top bar but still has width: its panels float at the side as on a big one,
    and do not take the bottom of an already short canvas. */
-@media (min-width: 600px) and (max-width: 900px) and (min-height: 481px) {
+@media (min-width: 600px) and (max-width: 700px) and (min-height: 481px) {
   .layers,
   .physics,
   .readouts {
@@ -2222,5 +2226,30 @@ kbd {
     max-width: calc(100% - 28px);
     max-height: calc(100% - 28px);
     border-width: 1px;
+  }
+}
+
+/* A narrow desktop window: the status line keeps the controls and the clock, lets the tape give way and drops the rest. */
+@media (min-width: 701px) and (max-width: 1000px) {
+  .status {
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .status .tape {
+    flex: 0 1 220px;
+    min-width: 50px;
+  }
+
+  #status-xy,
+  #status-zoom,
+  #status-keys {
+    display: none;
+  }
+}
+
+@media (min-width: 701px) and (max-width: 820px) {
+  #status-wall {
+    display: none;
   }
 }
