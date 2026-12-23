@@ -25,6 +25,8 @@ import { layersPanel } from "./ui/layers";
 import { BINS, readoutsPanel } from "./ui/readouts";
 import { physicsPanel } from "./ui/physics";
 import { scalePanel } from "./ui/scale";
+import { edgesPanel } from "./ui/edges";
+import { edgeCode, edgesOf, soundEdges, wraps, type Edge, type Edges } from "./edges";
 import { logSlider } from "./ui/slider";
 import { compact, SCALES, Units, type Kind, type Scale } from "./units";
 import { fit, gridFor, pan, screenToWorld, zoomAt, type Box, type View } from "./view";
@@ -131,6 +133,9 @@ let gpu: Gpu | undefined;
 let renderer: FieldRenderer | undefined;
 let sim: GasSim | undefined;
 let box: Box = { lx: 1, ly: 1 };
+/** What the edges of the box do. A scene sets them; the edges panel changes them. */
+let edges: Edges = edgesOf();
+let showEdges = false;
 
 const scene = () => SCENES[sceneIndex];
 
@@ -161,6 +166,7 @@ function setScale(next: Scale) {
   showLayerState();
   showPhysicsState();
   showScaleState();
+  showEdgesState();
   showTime();
   showCount();
   showReadouts();
@@ -287,8 +293,11 @@ const sceneSettings = (): Physics => ({
 
 /** Physics settings carried in by a shared link, used once for the first scene loaded. */
 let shared: Partial<Physics> = {};
+/** Edges carried in by a shared link, used once likewise. */
+let sharedEdges: Edges | null = null;
 try {
   shared = sound(JSON.parse(linked.get("physics") ?? "{}"));
+  sharedEdges = soundEdges(JSON.parse(linked.get("edges") ?? "null"));
 } catch {
   // A mangled link just opens the scene as it comes.
 }
@@ -363,16 +372,19 @@ function loadScene() {
       sim = new GasSim(gpu, grid.nx, grid.ny, grid.cells);
       renderer!.setSim(sim);
     }
-    box = { ...grid.box, open: scene().open };
+    edges = sharedEdges ?? edgesOf(scene().open);
+    sharedEdges = null;
+    box = { ...grid.box, wrap: wraps(edges) };
     scale = scaleNamed(scene().scale) ?? ownScale;
     units = new Units(scale, box.lx);
-    begin(sample(scene(), grid.nx, grid.ny, grid.cells), { ...sceneSettings(), ...shared });
+    begin({ ...sample(scene(), grid.nx, grid.ny, grid.cells), edges }, { ...sceneSettings(), ...shared });
     shared = {};
   }
   // Show all a scene has to offer when it has more than gas.
   applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
   showPhysicsState();
   showScaleState();
+  showEdgesState();
   showReadouts();
   showTime();
   // The readouts are drawn from the tape, and a new scene's is empty.
@@ -393,13 +405,14 @@ addEventListener("pointerdown", (e) => {
 
 // The layers and physics panels share a corner, so opening one closes the other.
 /** Open one of the panels over the canvas, or close it if it is open. Only one shows at a time. */
-function togglePanel(which: "layers" | "physics" | "readouts" | "scale") {
-  const was = { layers: showLayers, physics: showPhysics, readouts: readoutsOpen, scale: showScale }[which];
-  showLayers = showPhysics = readoutsOpen = showScale = false;
+function togglePanel(which: "layers" | "physics" | "readouts" | "scale" | "edges") {
+  const was = { layers: showLayers, physics: showPhysics, readouts: readoutsOpen, scale: showScale, edges: showEdges }[which];
+  showLayers = showPhysics = readoutsOpen = showScale = showEdges = false;
   if (which === "layers") showLayers = !was;
   else if (which === "physics") showPhysics = !was;
   else if (which === "readouts") readoutsOpen = !was;
-  else showScale = !was;
+  else if (which === "scale") showScale = !was;
+  else showEdges = !was;
   // On a phone the menu the panel was picked from would lie over it.
   $("links").classList.remove("open");
   $("menu").setAttribute("aria-expanded", "false");
@@ -407,9 +420,22 @@ function togglePanel(which: "layers" | "physics" | "readouts" | "scale") {
   showLayerState();
   showPhysicsState();
   showScaleState();
+  showEdgesState();
 }
+/** A cross for a panel's corner that puts the panel away. */
+function closer(close: () => void) {
+  const cross = document.createElement("button");
+  cross.className = "panel-close";
+  cross.textContent = "×";
+  cross.title = "Close";
+  cross.setAttribute("aria-label", "close");
+  cross.onclick = close;
+  return cross;
+}
+for (const which of ["layers", "physics", "readouts", "scale", "edges"] as const) $(which).prepend(closer(() => togglePanel(which)));
 $("toggle-layers").onclick = () => togglePanel("layers");
 $("toggle-scale").onclick = () => togglePanel("scale");
+$("toggle-edges").onclick = () => togglePanel("edges");
 
 $("toggle-physics").onclick = () => togglePanel("physics");
 
@@ -456,7 +482,7 @@ async function saveFile() {
   busy = true;
   try {
     const [state, particles] = [await sim.readState(), (await sim.readParticles()).slice()];
-    const saved: Saved = { simstudio: 1, nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open, time: sim.time, physics, scale, scene: scene().name, state, particles };
+    const saved: Saved = { simstudio: 1, nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: edges.x !== "wrap", edges, time: sim.time, physics, scale, scene: scene().name, state, particles };
     download(new Blob([write(saved)], { type: "application/json" }), "simulation.simstudio");
     note("saved");
   } finally {
@@ -483,12 +509,13 @@ function openFile() {
       // Shown with the colour ranges of the scene it began as; a file that does not say began as a blank canvas.
       sceneIndex = sceneNamed(saved.scene ?? null) >= 0 ? sceneNamed(saved.scene ?? null) : sceneNamed("blank canvas");
       $("scene").textContent = `scene:${file.name.replace(/\.simstudio$/, "")}`;
-      box = { ...box, open: saved.open };
+      edges = soundEdges(saved.edges) ?? edgesOf(saved.open);
+      box = { ...box, wrap: wraps(edges) };
       // Files from before feedback had four switches name one way for both sources, and say what gas turns into.
       const old = saved.physics as unknown as Record<string, unknown>;
       const [heat, kick] = [old.feedback === "heat", old.feedback === "kick"];
       const settings: Physics = { ...PLAIN, ...sound(old), ...(heat || kick ? { starHeat: heat, holeHeat: heat, starKick: kick, holeKick: kick } : {}), forming: old.forming === true || old.forming === "stars" };
-      begin({ state: saved.state, particles: saved.particles, gamma: settings.gamma, gravity: settings.strength, open: saved.open }, settings);
+      begin({ state: saved.state, particles: saved.particles, gamma: settings.gamma, gravity: settings.strength, edges }, settings);
       sim.restore(saved.state, saved.particles, saved.time);
       applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
       setScale(saved.scale ?? ownScale);
@@ -521,7 +548,7 @@ function toggleVideo() {
 /** A link that opens this scene with these physics settings. Paint is not carried: it would not fit. */
 async function copyLink() {
   const changed = Object.fromEntries(Object.entries(physics).filter(([key, value]) => value !== sceneSettings()[key as keyof Physics]));
-  const link = `${location.origin}${location.pathname}#${new URLSearchParams({ scene: scene().name, physics: JSON.stringify(changed), ...(scaleLocked() ? {} : { scale: JSON.stringify(scale) }) })}`;
+  const link = `${location.origin}${location.pathname}#${new URLSearchParams({ scene: scene().name, physics: JSON.stringify(changed), ...(edgeCode(edges) === edgeCode(edgesOf(scene().open)) ? {} : { edges: JSON.stringify(edges) }), ...(scaleLocked() ? {} : { scale: JSON.stringify(scale) }) })}`;
   try {
     await navigator.clipboard.writeText(link);
     note("link copied");
@@ -607,6 +634,7 @@ function showLesson() {
   panel.querySelectorAll("li").forEach((item, i) => (item.textContent = `${i < lessonStep ? "[x]" : "[ ]"} ${i === lessonStep ? lesson!.steps[i].say : `step ${i + 1}`}`));
   panel.querySelector("p")!.textContent = finished ? "Done. The canvas is yours: change anything and see what happens." : "";
   panel.querySelector("button")!.onclick = () => startLesson(null);
+  panel.prepend(closer(() => startLesson(null)));
 }
 
 // ponytail: lessons are held back from the deployed site until they have had more thought; the menu stays in development.
@@ -651,7 +679,11 @@ function showTime() {
   $("status-time").innerHTML = keyed("t", units.tell("time", sim?.time ?? 0, 3));
   $("status-step").innerHTML = sim?.dt ? keyed("Δt", scale.width ? units.tell("time", sim.dt) : sim.dt.toExponential(1)) : "";
   // Far below a quiet scene's step, something is very fast or very hot.
-  $("status-step").classList.toggle("warn", (sim?.dt ?? 1) < SMALL_STEP);
+  const small = !!sim?.dt && sim.dt < SMALL_STEP;
+  $("status-step").classList.toggle("warn", small);
+  // Said once as it falls, and again only after it has well recovered.
+  if (small && !crawling) notice("step", "time step is tiny: something very fast or very hot is slowing the clock");
+  if (small || !sim?.dt || sim.dt > 4 * SMALL_STEP) crawling = small;
   showTape();
   showLesson();
 }
@@ -1069,6 +1101,33 @@ function watchTemperature() {
 
 let noteTimer = 0;
 /** A passing remark in the status bar. */
+/** Notices on show, by what they are about, so one thing is said once. */
+const noticed = new Map<string, HTMLElement>();
+
+/**
+ * Flash a notice in the corner of the canvas: something the simulation did that is worth knowing.
+ * What the visitor's own hand just did is told by `note`, down beside the controls.
+ */
+function notice(about: string, text: string) {
+  noticed.get(about)?.remove();
+  const el = document.createElement("p");
+  el.textContent = text;
+  // Pressing one puts it away.
+  el.onclick = () => el.remove();
+  el.onanimationend = () => {
+    el.remove();
+    if (noticed.get(about) === el) noticed.delete(about);
+  };
+  noticed.set(about, el);
+  $("notices").append(el);
+}
+
+/** Whether the time step is small enough to have been remarked on, and whether this run has made a star. */
+let crawling = false;
+let starred = false;
+/** The scene or file `starred` was last judged on: stars a file arrives with are not news. */
+let starredIn = -1;
+
 function note(text: string) {
   $("status-note").textContent = text;
   clearTimeout(noteTimer);
@@ -1111,10 +1170,11 @@ function reveal(component: Component) {
 
 /** Add painted particles, given as scene rows, to the simulation. */
 async function put(rows: number[][]) {
-  // In a periodic box a stroke over the edge comes back round; in an open one it is lost.
-  const placed = box.open
-    ? rows.filter(([x, y]) => x >= 0 && y >= 0 && x < box.lx && y < box.ly)
-    : rows.map(([x, y, ...rest]) => [((x % box.lx) + box.lx) % box.lx, ((y % box.ly) + box.ly) % box.ly, ...rest]);
+  // Where the box wraps, a stroke over the edge comes back round; elsewhere it is lost.
+  const [wrapX, wrapY] = wraps(edges);
+  const placed = rows
+    .map(([x, y, ...rest]) => [wrapX ? ((x % box.lx) + box.lx) % box.lx : x, wrapY ? ((y % box.ly) + box.ly) % box.ly : y, ...rest])
+    .filter(([x, y]) => x >= 0 && y >= 0 && x < box.lx && y < box.ly);
   if (placed.length === 0) return;
   if (placed.length > sim!.room) {
     // Erased and escaped particles still hold their places: close the gaps first.
@@ -1134,7 +1194,7 @@ async function put(rows: number[][]) {
       else limitKept = true;
     }
     busy = wasBusy;
-    if (placed.length > sim!.room) note("no room for more particles");
+    if (placed.length > sim!.room) notice("room", "no room for more particles");
   }
   const data = new Float32Array(placed.length * PARTICLE_FLOATS);
   placed.forEach((row, i) => data.set(row, i * PARTICLE_FLOATS));
@@ -1147,7 +1207,8 @@ async function put(rows: number[][]) {
 /** Index of the grid cell at a point, or -1 outside an open box. */
 function cellAt([x, y]: Point): number {
   let [i, j] = [Math.floor(x / cell()), Math.floor(y / cell())];
-  if (!box.open) [i, j] = [(i + sim!.nx) % sim!.nx, (j + sim!.ny) % sim!.ny];
+  if (edges.x === "wrap") i = (i + sim!.nx) % sim!.nx;
+  if (edges.y === "wrap") j = (j + sim!.ny) % sim!.ny;
   return i < 0 || j < 0 || i >= sim!.nx || j >= sim!.ny ? -1 : j * sim!.nx + i;
 }
 
@@ -1157,7 +1218,7 @@ async function fill(at: Point) {
   try {
     const state = await sim!.readState();
     if (cellAt(at) < 0) return;
-    const cells = flood(state, sim!.nx, sim!.ny, cellAt(at), !box.open);
+    const cells = flood(state, sim!.nx, sim!.ny, cellAt(at), wraps(edges));
     if (material === "gas") {
       fillGas(state, cells, options.density, options.temperature, physics.gamma);
       sim!.writeState(state);
@@ -1229,14 +1290,23 @@ async function remember(edit = false) {
     const merged = physics.gravity ? merge(moment.particles.slice(), 2 * physics.reach * cell()) : null;
     if (merged) {
       sim.setParticles(merged);
-      note("two black holes merged");
+      notice("merger", "two black holes merged");
     }
     // Carrying on from an earlier moment starts a new timeline: what came after it is forgotten.
     moments = moments.filter((each) => each.time <= moment.time);
     moments.push(moment);
     living = 0;
     holes = moment.sums.holes;
-    for (let k = 4; k < moment.particles.length; k += PARTICLE_FLOATS) if (moment.particles[k] > 0) living++;
+    let made = false;
+    for (let k = 4; k < moment.particles.length; k += PARTICLE_FLOATS) {
+      if (moment.particles[k] <= 0) continue;
+      living++;
+      // A star with a birthday came from the gas.
+      made ||= moment.particles[k + 1] === 0 && moment.particles[k + 3] > 0;
+    }
+    if (made && !starred && starredIn === era) notice("star", "the first star has formed from the gas");
+    starred = made;
+    starredIn = era;
     showCount();
     if (moments.length > KEEP) moments.splice(spare(moments.map((m) => m.time), moment.time, moments.map((m) => m.edit)), 1);
     if (edit) undone = [];
@@ -1256,7 +1326,7 @@ function showReadouts(last = moments.at(-1)) {
   $("toggle-readouts").setAttribute("aria-pressed", String(readoutsOpen));
   if (!readoutsOpen || !last || !sim) return;
   // What is under the cursor or in the selection is read from the latest moment kept, so while playing it runs a little behind.
-  const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
+  const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, wrap: wraps(edges) };
   const region = selection ?? (hover && !stroke ? disc(world(hover), 2 * cell()) : null);
   drawReadouts({
     history: moments.map((m) => ({ time: m.time, ...m.sums })),
@@ -1440,7 +1510,7 @@ function endEdit() {
   else if (dragged && sim && !busy) {
     const region = selection ?? disc(from, reach());
     const drag: Point = [to[0] - from[0], to[1] - from[1]];
-    const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
+    const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, wrap: wraps(edges) };
     if (tool() === "Move") {
       void edit((state, particles) => {
         const count = () => particles.reduce((sum, mass, i) => sum + (i % PARTICLE_FLOATS === 4 && mass > 0 ? 1 : 0), 0);
@@ -1498,7 +1568,7 @@ function finishStroke() {
       sim.paint({ a: origin, b: origin, radius, mode: "cloud", density: options.density, temperature: options.temperature });
       reveal("gas");
       // ponytail: this throws all the gas under the cloud, not only what was added; give the cloud brush a velocity if that shows.
-      const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, open: !!box.open };
+      const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, wrap: wraps(edges) };
       if (thrown) void edit((state) => kick(state, new Float32Array(0), grid, disc(from, radius), () => [vx, vy]));
     } else {
       const rows = stamp(options.stamp, origin, radius, options.density, physics.gravity ? physics.strength : 0, choices.turns === "anticlockwise", options.grain);
@@ -1616,7 +1686,7 @@ function showOverlay() {
   if (outline) {
     // In a periodic box, draw the copy of the outline nearest the view.
     const [mx, my] = middle(outline);
-    const shift: Point = box.open ? [0, 0] : [box.lx * Math.round((view.cx - mx) / box.lx), box.ly * Math.round((view.cy - my) / box.ly)];
+    const shift: Point = [edges.x === "wrap" ? box.lx * Math.round((view.cx - mx) / box.lx) : 0, edges.y === "wrap" ? box.ly * Math.round((view.cy - my) / box.ly) : 0];
     shape.setAttribute("points", outline.map(([x, y]) => place([x + shift[0], y + shift[1]]).map((v) => v.toFixed(1)).join(",")).join(" "));
   }
 
@@ -1680,6 +1750,55 @@ const showScalePanel = scalePanel(
   },
 );
 
+// --- Edges -------------------------------------------------------------------
+
+/** Take up new edges without disturbing what is in the box or its clock. */
+async function setEdges(next: Edges) {
+  if (!sim || busy) return;
+  busy = true;
+  try {
+    const now = await capture(false);
+    edges = next;
+    box = { ...box, wrap: wraps(edges) };
+    // The solver is told the edges as it is told a new start, so it is started again from where it stands.
+    sim.setState({ state: now.state, particles: now.particles, gamma: physics.gamma, gravity: physics.strength, edges });
+    sim.setPhysics(physics);
+    sim.restore(now.state, now.particles, now.time);
+    view = pan(view, 0, 0, canvas.clientWidth, canvas.clientHeight, box);
+  } finally {
+    busy = false;
+  }
+  showEdgesState();
+}
+
+const WIND_SLIDERS = [
+  { key: "speed", label: "speed", min: 0.1, max: 10 },
+  { key: "density", label: "density", min: 0.01, max: 300 },
+  { key: "temperature", label: "temperature", min: 0.01, max: 10 },
+] as const;
+const windSliders = WIND_SLIDERS.map(({ key, label, min, max }) =>
+  logSlider(
+    label,
+    min,
+    max,
+    () => edges.wind[key],
+    (value) => {
+      edges.wind[key] = value;
+      sim?.setWind(edges.wind);
+      showEdgesState();
+    },
+    { unit: () => units.of(key, Math.sqrt(min * max)) },
+  ),
+);
+const showEdgesPanel = edgesPanel($("edges"), () => edges, (axis, edge: Edge) => void setEdges({ ...edges, [axis]: edge }), windSliders.map((slider) => slider.row));
+
+function showEdgesState() {
+  $("edges").hidden = !showEdges;
+  $("toggle-edges").setAttribute("aria-pressed", String(showEdges));
+  showEdgesPanel();
+  windSliders.forEach((slider) => slider.show());
+}
+
 function showScaleState() {
   // Where the pointer was is in the old scale's units until it moves again.
   $("status-xy").textContent = "";
@@ -1735,8 +1854,12 @@ async function start() {
   let last = performance.now();
   /** Steps due but not yet taken; the fraction carries over to the next frame. */
   let owed = 0;
+  /** Steps taken since the status line last showed them, and the real time their frames took, in ms. */
+  let stepped = 0;
+  let spent = 0;
   const frame = (now: number) => {
     const elapsed = Math.min(0.05, (now - last) / 1000);
+    const before = last;
     last = now;
     if (stroke && !busy) paintStroke(elapsed);
     showRing();
@@ -1745,7 +1868,11 @@ async function start() {
     owed = Math.min(MOST_STEPS, owed + STEPS_PER_SECOND * speed * elapsed);
     // A frame that ran long gets fewer steps, not more, so a heavy scene slows down rather than seizing up.
     const steps = Math.min(Math.floor(owed), elapsed > 0.025 ? 2 : MOST_STEPS);
-    if (playing && !busy) sim!.step(steps);
+    if (playing && !busy) {
+      sim!.step(steps);
+      stepped += steps;
+      spent += now - before;
+    }
     owed = Math.min(owed - steps, 1);
     if (count++ % 6 === 0) {
       void sim!.readClock().then(() => {
@@ -1766,6 +1893,9 @@ async function start() {
     frames++;
     if (now - since >= 500) {
       if (import.meta.env.DEV) $("status-fps").innerHTML = keyed("fps", Math.round((frames * 1000) / (now - since)));
+      // Real time a step: the frames that stepped, shared among the steps they took.
+      $("status-wall").innerHTML = stepped ? keyed("wall", `${(spent / stepped).toPrecision(2)} ms/step`) : "";
+      stepped = spent = 0;
       frames = 0;
       since = now;
     }

@@ -3,6 +3,7 @@ import clockShader from "../shaders/gas_clock.wgsl?raw";
 import speedShader from "../shaders/gas_speed.wgsl?raw";
 import paintShader from "../shaders/paint.wgsl?raw";
 import stepShader from "../shaders/gas_step.wgsl?raw";
+import { edgeCode, edgesOf, wraps, type Edges } from "../edges";
 import { BORN_ROOM, common, Gravity, GRID_MULTIPLE, MAX_PARTICLES, PARTICLE_FLOATS, POOL } from "./gravity";
 
 const WORKGROUP = 8;
@@ -16,6 +17,7 @@ const COUNT = 9;
 const BORN = 13;
 const LIMIT = 14;
 const COOLING = 16;
+const WIND = 29;
 const FOREVER = 1e30;
 
 /** Which physics is switched on, and how strong. */
@@ -112,6 +114,8 @@ export interface Start {
   particles?: Float32Array<ArrayBuffer>;
   /** Open edges: gas and particles leave freely and gravity sees nothing outside. Periodic without it. */
   open?: boolean;
+  /** What the edges do; given, it overrules `open`. */
+  edges?: Edges;
 }
 
 /**
@@ -297,19 +301,20 @@ export class GasSim {
   }
 
   /** Replace everything and restart the clock. */
-  setState({ state, gamma, gravity = 0, particles = new Float32Array(0), open = false }: Start, cfl = 0.4) {
+  setState({ state, gamma, gravity = 0, particles = new Float32Array(0), open = false, edges = edgesOf(open) }: Start, cfl = 0.4) {
     const { device } = this.gpu;
     const cells = this.nx * this.ny;
 
-    // A periodic box only feels density differences from the mean; an open one feels all of it.
+    // A box that wraps both ways only feels density differences from the mean; any other feels all of it.
+    const round = wraps(edges).every(Boolean);
     let gasMass = 0;
     for (let k = 0; k < state.length; k += 4) gasMass += state[k];
     let particleMass = 0;
     for (let k = 4; k < particles.length; k += PARTICLE_FLOATS) particleMass += particles[k];
-    const mean = open ? 0 : (gasMass + particleMass * this.cellsPerUnit ** 2) / cells;
+    const mean = !round ? 0 : (gasMass + particleMass * this.cellsPerUnit ** 2) / cells;
 
     device.queue.writeTexture({ texture: this.texture }, state, { bytesPerRow: this.nx * 16 }, [this.nx, this.ny]);
-    this.gravity.reset(particles, open);
+    this.gravity.reset(particles, wraps(edges));
     this.epoch++;
     const encoder = device.createCommandEncoder();
     encoder.clearBuffer(this.gravity.trade);
@@ -319,14 +324,20 @@ export class GasSim {
       0, 0, gamma, cfl,
       FOREVER, this.cellsPerUnit, 0, 0,
       mean, this.gravity.count, this.nx, this.ny,
-      open ? 1 : 0,
+      edgeCode(edges),
     ]);
+    params.set([edges.wind.speed, edges.wind.density, edges.wind.density * edges.wind.temperature], WIND);
     device.queue.writeBuffer(this.params, 0, params);
     device.queue.writeBuffer(this.maxSpeed, 0, new Uint32Array(2));
     this.time = 0;
     this.dt = 0;
     this.physics = PLAIN;
     this.setPhysics({ ...PLAIN, gamma, gravity: gravity > 0, strength: gravity || 1 });
+  }
+
+  /** Change the gas a windy edge blows in. */
+  setWind({ speed, density, temperature }: Edges["wind"]) {
+    this.gpu.device.queue.writeBuffer(this.params, WIND * 4, new Float32Array([speed, density, density * temperature]));
   }
 
   /** Switch physics on and off and set its strengths. `setState` leaves only gravity on. */

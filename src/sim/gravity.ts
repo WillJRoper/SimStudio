@@ -166,13 +166,14 @@ export class Gravity {
    * Replace every particle, choose the kind of box and forget the old potential.
    * `data` holds PARTICLE_FLOATS values each.
    */
-  reset(data: Float32Array<ArrayBuffer>, open: boolean) {
+  reset(data: Float32Array<ArrayBuffer>, [wrapX, wrapY]: [boolean, boolean]) {
+    const open = !(wrapX && wrapY);
     this.count = data.length / PARTICLE_FLOATS;
     this.born = 0;
     if (this.count > MAX_PARTICLES) throw new Error(`At most ${MAX_PARTICLES} particles.`);
     this.open = open;
     // See `edges` in the multigrid shader.
-    this.levelUniforms.forEach((uniform, l) => this.device.queue.writeBuffer(uniform, 12, new Uint32Array([open ? (l === 0 ? 1 : 2) : 0])));
+    this.levelUniforms.forEach((uniform, l) => this.device.queue.writeBuffer(uniform, 12, new Uint32Array([open ? (l === 0 ? 1 : 2) + (wrapX ? 4 : 0) + (wrapY ? 8 : 0) : 0])));
     this.device.queue.writeBuffer(this.particles, 0, data);
     this.device.queue.writeBuffer(this.phi, 0, new Float32Array(this.nx * this.ny));
   }

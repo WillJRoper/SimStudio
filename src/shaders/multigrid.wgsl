@@ -8,7 +8,7 @@ struct Level {
   nx: u32,
   ny: u32,
   h2: f32,    // cell size squared
-  edges: u32, // 0 periodic; 1 isolated, finest level; 2 isolated, coarser level
+  edges: u32, // 0 periodic; 1 isolated, finest level; 2 isolated, coarser level. Add 4 if left-right still wraps, 8 if top-bottom does
 };
 
 struct Moments {
@@ -28,18 +28,21 @@ fn at(x: i32, y: i32) -> u32 {
 }
 
 // The potential in a cell, including cells just off the grid.
-fn phiAt(x: i32, y: i32) -> f32 {
+fn phiAt(sx: i32, sy: i32) -> f32 {
   let nx = i32(level.nx);
   let ny = i32(level.ny);
+  // ponytail: a box that wraps one way only takes the far potential of a lone mass on its other two edges,
+  // ignoring the copies of itself along the wrapped direction; sum over those copies if that ever shows.
+  let x = select(sx, (sx + nx) % nx, level.edges == 0u || (level.edges & 4u) != 0u);
+  let y = select(sy, (sy + ny) % ny, level.edges == 0u || (level.edges & 8u) != 0u);
   if (x >= 0 && x < nx && y >= 0 && y < ny) { return phi[at(x, y)]; }
-  if (level.edges == 0u) { return phi[at((x + nx) % nx, (y + ny) % ny)]; }
 
   // Isolated: the value on the box edge is known, and the cell outside mirrors
   // the cell inside about it. Every level then puts the edge in the same place.
   let ix = clamp(x, 0, nx - 1);
   let iy = clamp(y, 0, ny - 1);
   var edge = 0.0; // coarser levels solve for a correction, which is zero on the edge
-  if (level.edges == 1u) {
+  if ((level.edges & 3u) == 1u) {
     // Far from everything, the potential is that of all the mass at its centre:
     // in two dimensions, a logarithm of distance.
     let h = sqrt(level.h2);
@@ -93,11 +96,12 @@ fn coarsen(@builtin(global_invocation_id) id: vec3u) {
   coarsePhi[k] = 0.0;
 }
 
-fn coarseAt(x: i32, y: i32) -> f32 {
+fn coarseAt(sx: i32, sy: i32) -> f32 {
   let nx = i32(level.nx / 2u);
   let ny = i32(level.ny / 2u);
+  let x = select(sx, (sx + nx) % nx, level.edges == 0u || (level.edges & 4u) != 0u);
+  let y = select(sy, (sy + ny) % ny, level.edges == 0u || (level.edges & 8u) != 0u);
   if (x >= 0 && x < nx && y >= 0 && y < ny) { return coarsePhi[y * nx + x]; }
-  if (level.edges == 0u) { return coarsePhi[((y + ny) % ny) * nx + (x + nx) % nx]; }
   // Mirror about the edge, where the correction is zero; a corner mirrors twice.
   let ix = clamp(x, 0, nx - 1);
   let iy = clamp(y, 0, ny - 1);

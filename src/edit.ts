@@ -3,12 +3,12 @@
 
 export type Point = [number, number];
 
-/** The gas grid: cells each way, cells per unit length, and whether its edges are open. */
+/** The gas grid: cells each way, cells per unit length, and whether it wraps round, left-right and top-bottom. */
 export interface Grid {
   nx: number;
   ny: number;
   cellsPerUnit: number;
-  open: boolean;
+  wrap: [boolean, boolean];
 }
 
 /** Values per particle; position, velocity and mass come first. */
@@ -46,7 +46,8 @@ function finder(region: Point[], grid: Grid): (x: number, y: number) => Point | 
   const [cx, cy] = middle(region);
   const [lx, ly] = [grid.nx / grid.cellsPerUnit, grid.ny / grid.cellsPerUnit];
   return (x, y) => {
-    if (!grid.open) [x, y] = [x - lx * Math.round((x - cx) / lx), y - ly * Math.round((y - cy) / ly)];
+    if (grid.wrap[0]) x -= lx * Math.round((x - cx) / lx);
+    if (grid.wrap[1]) y -= ly * Math.round((y - cy) / ly);
     return within(region, x, y) ? [x, y] : null;
   };
 }
@@ -116,14 +117,15 @@ const FEATHER = 6;
  * an open box is lost.
  */
 export function move(state: Float32Array, particles: Float32Array, grid: Grid, region: Point[], offset: Point): Point {
-  const { nx, ny, cellsPerUnit, open } = grid;
+  const { nx, ny, cellsPerUnit, wrap } = grid;
   const [di, dj] = [Math.round(offset[0] * cellsPerUnit), Math.round(offset[1] * cellsPerUnit)];
   const used: Point = [di / cellsPerUnit, dj / cellsPerUnit];
 
   /** The cell (a, b) cells on from cell `k`, or -1 off an open box. */
   const shifted = (k: number, a: number, b: number): number => {
     let [i, j] = [((k / 4) % nx) + a, Math.floor(k / 4 / nx) + b];
-    if (!open) [i, j] = [((i % nx) + nx) % nx, ((j % ny) + ny) % ny];
+    if (wrap[0]) i = ((i % nx) + nx) % nx;
+    if (wrap[1]) j = ((j % ny) + ny) % ny;
     return i >= 0 && j >= 0 && i < nx && j < ny ? 4 * (j * nx + i) : -1;
   };
   const before = state.slice();
@@ -153,8 +155,9 @@ export function move(state: Float32Array, particles: Float32Array, grid: Grid, r
   for (let p = 0; p < particles.length; p += FLOATS) {
     if (!find(particles[p], particles[p + 1])) continue;
     let [x, y] = [particles[p] + used[0], particles[p + 1] + used[1]];
-    if (!open) [x, y] = [((x % lx) + lx) % lx, ((y % ly) + ly) % ly];
-    else if (x < 0 || y < 0 || x >= lx || y >= ly) particles[p + 4] = 0;
+    if (wrap[0]) x = ((x % lx) + lx) % lx;
+    if (wrap[1]) y = ((y % ly) + ly) % ly;
+    if (x < 0 || y < 0 || x >= lx || y >= ly) particles[p + 4] = 0;
     [particles[p], particles[p + 1]] = [x, y];
   }
   return used;

@@ -44,7 +44,7 @@ export function scatter(a: Point, b: Point, radius: number, mass: number, materi
  * The bucket's region: cells joined to `start` whose gas density is within a
  * factor of two of its own. `wraps` joins opposite edges, as in a periodic box.
  */
-export function flood(state: Float32Array, nx: number, ny: number, start: number, wraps: boolean): number[] {
+export function flood(state: Float32Array, nx: number, ny: number, start: number, wraps: [boolean, boolean]): number[] {
   const like = (cell: number) => Math.abs(Math.log(state[cell * 4] / state[start * 4])) < Math.LN2;
   const seen = new Uint8Array(nx * ny);
   const found = [start];
@@ -54,7 +54,8 @@ export function flood(state: Float32Array, nx: number, ny: number, start: number
     const y = (found[k] - x) / nx;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       let [i, j] = [x + dx, y + dy];
-      if (wraps) [i, j] = [(i + nx) % nx, (j + ny) % ny];
+      if (wraps[0]) i = (i + nx) % nx;
+      if (wraps[1]) j = (j + ny) % ny;
       if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
       const cell = j * nx + i;
       if (seen[cell] || !like(cell)) continue;

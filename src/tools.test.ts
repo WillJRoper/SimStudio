@@ -8,9 +8,9 @@ const state = new Float32Array(NX * NY * 4);
 for (let cell = 0; cell < NX * NY; cell++) state.set([cell % NX === 2 ? 50 : 1, 0, 0, 1], cell * 4);
 
 test("the bucket stops at a wall, unless the box wraps round it", () => {
-  expect(flood(state, NX, NY, 0, false).sort((a, b) => a - b)).toEqual([0, 1, 4, 5, 8, 9]);
-  expect(flood(state, NX, NY, 0, true)).toHaveLength(9);
-  expect(flood(state, NX, NY, 2, false)).toHaveLength(3);
+  expect(flood(state, NX, NY, 0, [false, false]).sort((a, b) => a - b)).toEqual([0, 1, 4, 5, 8, 9]);
+  expect(flood(state, NX, NY, 0, [true, true])).toHaveLength(9);
+  expect(flood(state, NX, NY, 2, [false, false])).toHaveLength(3);
 });
 
 test("filled gas takes the new density and temperature and keeps its motion", () => {

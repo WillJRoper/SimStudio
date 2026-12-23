@@ -15,7 +15,7 @@ test("phase puts gas in the box for its density and temperature", () => {
 });
 
 test("a region holds the gas and particles inside it and no more", () => {
-  const grid = { nx: 4, ny: 4, cellsPerUnit: 4, open: true };
+  const grid = { nx: 4, ny: 4, cellsPerUnit: 4, wrap: [false, false] as [boolean, boolean] };
   // Still gas of density 2 and pressure 1 everywhere; one star inside the region and one outside.
   const state = new Float32Array(16 * 4);
   for (let k = 0; k < state.length; k += 4) [state[k], state[k + 3]] = [2, 1.5];

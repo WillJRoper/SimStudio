@@ -1,6 +1,7 @@
 // Saving a simulation to a file and reading one back.
 
 import type { Physics } from "./sim/gas";
+import type { Edges } from "./edges";
 import type { Scale } from "./units";
 
 /** A saved simulation: the grid it was on, its settings, and its gas and particles. */
@@ -10,6 +11,8 @@ export interface Saved {
   ny: number;
   cellsPerUnit: number;
   open: boolean;
+  /** What the edges do; files from before edges could be chosen say only `open`. */
+  edges?: Edges;
   time: number;
   physics: Physics;
   /** What the box stood for. */

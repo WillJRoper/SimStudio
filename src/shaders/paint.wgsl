@@ -21,9 +21,8 @@ const ERASED = 1e-5;
 
 // The shortest way from one point to another, which in a periodic box may be round the back.
 fn between(d: vec2f) -> vec2f {
-  if (params.open > 0.0) { return d; }
   let box = vec2f(params.nx, params.ny) / params.n;
-  return d - box * round(d / box);
+  return d - box * round(d / box) * vec2f(f32(edgeKind(0) == WRAP), f32(edgeKind(1) == WRAP));
 }
 
 // Distance from a point to the stroke segment.

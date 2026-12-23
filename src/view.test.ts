@@ -39,7 +39,7 @@ test("panning moves the world with the drag and wraps around", () => {
 });
 
 test("an open box stops the view at its edges", () => {
-  const open = { ...box, open: true };
+  const open = { ...box, wrap: [false, false] as [boolean, boolean] };
   const v = pan(zoomAt(fit(W, H, open), W / 2, H / 2, W, H, 4, open), 50 * W, 50 * H, W, H, open);
   expect(v.cx - (W * v.scale) / 2).toBeCloseTo(0);
   expect(v.cy - (H * v.scale) / 2).toBeCloseTo(0);

@@ -20,8 +20,8 @@ export interface View {
 export interface Box {
   lx: number;
   ly: number;
-  /** Open edges rather than periodic ones. */
-  open?: boolean;
+  /** Whether it wraps round, left-right and top-bottom; both unless said. */
+  wrap?: [boolean, boolean];
 }
 
 const MIN_SCALE = 1e-5;
@@ -53,9 +53,13 @@ export function fit(w: number, h: number, box: Box): View {
 
 /** Bring a view centre back to where the box allows it. */
 function settle(v: View, w: number, h: number, box: Box): View {
-  if (!box.open) return { ...v, cx: wrap(v.cx, box.lx), cy: wrap(v.cy, box.ly) };
+  const [wrapX, wrapY] = box.wrap ?? [true, true];
   const within = (c: number, half: number, length: number) => Math.min(length - half, Math.max(half, c));
-  return { ...v, cx: within(v.cx, (w * v.scale) / 2, box.lx), cy: within(v.cy, (h * v.scale) / 2, box.ly) };
+  return {
+    ...v,
+    cx: wrapX ? wrap(v.cx, box.lx) : within(v.cx, (w * v.scale) / 2, box.lx),
+    cy: wrapY ? wrap(v.cy, box.ly) : within(v.cy, (h * v.scale) / 2, box.ly),
+  };
 }
 
 export function screenToWorld(v: View, sx: number, sy: number, w: number, h: number, box: Box): [number, number] {

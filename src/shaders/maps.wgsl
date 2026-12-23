@@ -58,11 +58,8 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
     for (var j = -r; j <= r; j++) {
       for (var i = -r; i <= r; i++) {
         var w = c + vec2i(i, j);
-        if (params.open > 0.0) {
-          if (any(w < vec2i(0)) || any(w >= n)) { continue; }
-        } else {
-          w = (w % n + n) % n;
-        }
+        if (offGrid(w, n)) { continue; }
+        w = (w % n + n) % n;
         let depth = 1.0 - length(vec2f(c + vec2i(i, j)) + 0.5 - g) / reach;
         if (depth > 0.0) { atomicMax(&maps[SLOTS * u32(w.y * n.x + w.x) + 4u], bitcast<u32>(depth)); }
       }
@@ -73,11 +70,8 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
   for (var j = 0; j < 3; j++) {
     for (var i = 0; i < 3; i++) {
       var w = c + vec2i(i - 1, j - 1);
-      if (params.open > 0.0) {
-        if (any(w < vec2i(0)) || any(w >= n)) { continue; }
-      } else {
-        w = (w % n + n) % n;
-      }
+      if (offGrid(w, n)) { continue; }
+      w = (w % n + n) % n;
       let k = SLOTS * u32(w.y * n.x + w.x) + first;
       add(k, density * wx[i] * wy[j]);
       add(k + 1u, density * wx[i] * wy[j] * speed);

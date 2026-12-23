@@ -252,7 +252,8 @@ export function layersPanel(panel: HTMLElement, layers: Layers, does: Does, foot
     // The cards are built afresh, so whatever had the keyboard is found again by its place.
     const focused = [...panel.querySelectorAll("button, select, input")].indexOf(document.activeElement as Element);
     add.disabled = layers.length >= MOST_LAYERS;
-    panel.replaceChildren(...layers.map(card).reverse(), last);
+    // The cross in the corner is the page's, and stays.
+    panel.replaceChildren(...panel.querySelectorAll(":scope > .panel-close"), ...layers.map(card).reverse(), last);
     if (focused >= 0) (panel.querySelectorAll<HTMLElement>("button, select, input")[focused] ?? add).focus();
   };
 }

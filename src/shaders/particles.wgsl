@@ -10,8 +10,7 @@
 
 fn cellIndex(c: vec2i) -> u32 {
   let n = vec2i(i32(params.nx), i32(params.ny));
-  var w = ((c % n) + n) % n;
-  if (params.open > 0.0) { w = clamp(c, vec2i(0), n - 1); }
+  let w = foldCell(c, n);
   return u32(w.y * n.x + w.x);
 }
 
@@ -77,10 +76,20 @@ fn advance(@builtin(global_invocation_id) id: vec3u) {
 
   p.pos += params.dt * p.vel;
   let box = vec2f(params.nx, params.ny) / params.n;
-  if (params.open == 0.0) {
-    p.pos -= box * floor(p.pos / box);
-  } else if (any(p.pos < vec2f(0.0)) || any(p.pos >= box)) {
-    p.mass = 0.0; // gone through an open edge
+  for (var axis = 0; axis < 2; axis++) {
+    let kind = edgeKind(axis);
+    let x = p.pos[axis];
+    let length = box[axis];
+    if (x >= 0.0 && x < length) { continue; }
+    if (kind == WRAP) {
+      p.pos[axis] = x - length * floor(x / length);
+    } else if (kind == WALL) {
+      // Bounced back the way it came.
+      p.pos[axis] = clamp(select(-x, 2.0 * length - x, x > 0.0), 0.0, length * 0.999999);
+      p.vel[axis] = -p.vel[axis];
+    } else {
+      p.mass = 0.0; // gone through an open edge
+    }
   }
   particles[slot(id.x)] = p;
 }
@@ -155,7 +164,7 @@ fn give(@builtin(global_invocation_id) id: vec3u) {
       for (var i = -REACH_CELLS; i <= REACH_CELLS; i++) {
         let c = home + vec2i(i, j);
         if (length(vec2f(c) + 0.5 - p.pos * params.n) > params.reach) { continue; }
-        if (params.open > 0.0 && (any(c < vec2i(0)) || any(c >= n))) { continue; }
+        if (offGrid(c, n)) { continue; }
         atomicStore(&trade[TRADE * cellIndex(c) + 3u], bitcast<u32>(-p.mass));
       }
     }

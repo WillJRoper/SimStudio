@@ -939,6 +939,39 @@ main {
   z-index: 1;
 }
 
+/* What the simulation has to say for itself, flashed in the corner the panels leave free. */
+.notices {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(320px, calc(100% - 28px));
+  font-size: 12px;
+}
+
+.notices p {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--coral);
+  border-left-width: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+  animation: notice 7s forwards;
+}
+
+/* In at once with a blink to catch the eye, then away. */
+@keyframes notice {
+  0%, 4%, 8% { opacity: 1; }
+  2%, 6% { opacity: 0.3; }
+  90% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 /* A time step small enough to stall the clock. */
 #status-step.warn {
   color: var(--coral);
@@ -1006,6 +1039,28 @@ body {
 
 .physics[data-title]::before {
   margin-bottom: 0;
+}
+
+/* The cross that closes a panel, in its top right corner over the end of the heading's rule. */
+.panel-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.panel-close:hover {
+  color: var(--coral);
 }
 
 /* Sliders: a row of blocks, filled up to the value. */
@@ -1596,6 +1651,43 @@ kbd {
 .scale-row :disabled,
 .scale-list :disabled {
   opacity: 0.45;
+}
+
+/* The edges panel: a row of choices for each direction, and what the choice means under it. */
+.edges p {
+  margin: 0;
+}
+
+.edge-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.edge-row span {
+  flex: 1;
+}
+
+.edge-row .text-button {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+}
+
+.edge-says {
+  color: var(--mute);
+}
+
+.edge-wind {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.edge-wind[hidden] {
+  display: none;
 }
 
 .scale-facts {

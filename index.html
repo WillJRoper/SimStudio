@@ -17,6 +17,7 @@
         <span class="divider"></span>
         <button id="toggle-physics" class="text-button" title="Switch physical processes on and off and set their strengths">physics</button>
         <button id="toggle-scale" class="text-button" title="What the box stands for: a planetary system, a gas cloud, a galaxy or a cluster of them">scale</button>
+        <button id="toggle-edges" class="text-button" title="What the edges of the box do: wrap round, let things out, bounce them back or blow a wind through">edges</button>
         <span class="divider"></span>
         <button id="toggle-layers" class="text-button" title="Choose what is drawn, in which colours and over what range">layers</button>
         <button id="toggle-readouts" class="text-button" title="Numbers and plots of what the simulation is doing">readouts</button>
@@ -49,10 +50,12 @@
         <div id="layers" class="panel layers" data-title="layers" hidden></div>
         <div id="physics" class="panel physics" data-title="physics" hidden></div>
         <div id="scale" class="panel physics scale" data-title="scale" hidden></div>
+        <div id="edges" class="panel physics edges" data-title="edges" hidden></div>
         <div id="ruler" class="ruler" aria-hidden="true"></div>
         <div id="readouts" class="panel readouts" data-title="readouts" hidden></div>
         <div id="lesson" class="panel lesson" data-title="lesson" hidden></div>
         <div id="colourbar" class="panel colourbar"></div>
+        <div id="notices" class="notices" role="status"></div>
         <div id="message" class="panel message" hidden></div>
       </div>
     </main>
@@ -63,6 +66,7 @@
       <button id="speed" class="word-button" aria-label="Change playback speed"></button>
       <span id="status-time" class="ink"></span>
       <span id="status-step" title="The solver's time step. Fast or hot gas shrinks it and the clock slows."></span>
+      <span id="status-wall" title="Real time the computer spends on each step, averaged over the last half second"></span>
       <button id="undo" class="word-button" title="Undo the last edit (ctrl or cmd + z)">undo</button>
       <button id="redo" class="word-button" title="Redo the edit just undone (ctrl or cmd + shift + z)">redo</button>
       <div id="tape" class="tape" title="Rewind tape: click a mark to go back to that moment"></div>

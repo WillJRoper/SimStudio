@@ -31,9 +31,26 @@ const CLIFF = 8.0;
 
 // The cell that stands in for `c` when it lies off the grid.
 fn inGrid(c: vec2i) -> vec2i {
-  let n = vec2i(textureDimensions(src));
-  if (params.open > 0.0) { return clamp(c, vec2i(0), n - 1); }
-  return ((c % n) + n) % n;
+  return foldCell(c, vec2i(textureDimensions(src)));
+}
+
+// What lies beyond an edge, given the state `u` of the cell standing in for it. `side` is -1, 0 or 1:
+// below, within or above the grid in the direction `axis`.
+fn beyond(u: vec4f, axis: i32, side: i32) -> vec4f {
+  let kind = edgeKind(axis);
+  if (side == 0 || kind == WRAP) { return u; }
+  var along = vec2f(1.0, 0.0);
+  if (axis == 1) { along = vec2f(0.0, 1.0); }
+  if (kind == WIND && side < 0) {
+    // The wind: the same gas, at the same speed, for ever.
+    let rho = params.windDensity;
+    return vec4f(rho, rho * params.wind * along, params.windPressure / (params.gamma - 1.0) + 0.5 * rho * params.wind * params.wind);
+  }
+  // A wall is a mirror. Beyond an open edge is a copy of the edge cell, so gas leaves freely; if that
+  // copy would flow back in, its motion is mirrored too: nothing enters, and gas pulled away from
+  // the edge simply thins out behind it.
+  if (kind == WALL || dot(u.yz, along) * f32(side) < 0.0) { return vec4f(u.x, u.yz * (1.0 - 2.0 * along), u.w); }
+  return u;
 }
 
 fn phiAt(c: vec2i) -> f32 {
@@ -44,15 +61,15 @@ fn phiAt(c: vec2i) -> f32 {
 // Conserved state of a cell with the pending gravity kick applied.
 fn stateAt(cell: vec2i) -> vec4f {
   let c = inGrid(cell);
+  let n = vec2i(textureDimensions(src));
+  let side = vec2i(cell >= n) - vec2i(cell < vec2i(0));
   var u = textureLoad(src, c, 0);
-  // Beyond an open edge is a copy of the edge cell, so gas leaves freely. If that
-  // copy would flow back in, mirror its motion instead, like a wall: nothing
-  // enters, and gas pulled away from the edge simply thins out behind it.
-  let outward = vec2f(cell - c);
-  if (params.open > 0.0 && dot(u.yz, outward) < 0.0) {
-    u = vec4f(u.x, u.yz * (1.0 - 2.0 * abs(sign(outward))), u.w);
-  }
-  if (params.gravity == 0.0) { return u; }
+  if (params.gravity != 0.0) { u = kicked(u, c); }
+  // The edge is seen to after the kick, so a wall mirrors the gas as it will be.
+  return beyond(beyond(u, 0, side.x), 1, side.y);
+}
+
+fn kicked(u: vec4f, c: vec2i) -> vec4f {
   let pull = -0.5 * params.n * vec2f(
     phiAt(c + vec2i(1, 0)) - phiAt(c - vec2i(1, 0)),
     phiAt(c + vec2i(0, 1)) - phiAt(c - vec2i(0, 1)),

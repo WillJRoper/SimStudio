@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { disc, kick, merge, move, within, type Point } from "./edit";
 
-const grid = { nx: 8, ny: 8, cellsPerUnit: 8, open: false };
+const grid = { nx: 8, ny: 8, cellsPerUnit: 8, wrap: [true, true] as [boolean, boolean] };
 const gas = () => Float32Array.from({ length: 8 * 8 * 4 }, (_, k) => (k % 4 === 0 ? 1 : k % 4 === 3 ? 2 : 0));
 const square: Point[] = [[0.25, 0.25], [0.5, 0.25], [0.5, 0.5], [0.25, 0.5]];
 const mass = (state: Float32Array) => state.reduce((sum, v, k) => (k % 4 === 0 ? sum + v : sum), 0);
