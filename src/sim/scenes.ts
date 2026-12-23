@@ -265,6 +265,36 @@ export const SCENES: Scene[] = [
     },
   },
   {
+    // The flyby as a computer now follows it: 8,000 stars a galaxy in place
+    // of 37 bulbs, each disc a smooth swarm with a little random motion. The
+    // discs start side by side, each moving too slowly to circle the other,
+    // so they swing in for a slow, grazing pass. Both spin the way they pass,
+    // which draws the longest arms.
+    name: "galaxy flyby, many stars",
+    scale: "galaxy",
+    gamma: 5 / 3,
+    gravity: 1,
+    open: true,
+    logDensity: true,
+    // The thin gas starts at the dark end of the scale, so the stars stand out and gas shows only where it gathers.
+    ranges: { density: [0.01, 1], temperature: [0, 8], speed: [0, 1.5] },
+    at() {
+      // Thin warm gas, as in the cold star cluster: the stars are the story.
+      return [0.01, 0, 0, 0.04];
+    },
+    particles(box) {
+      const size = Math.min(box.lx, box.ly);
+      const count = 8000;
+      const mass = 0.5;
+      const spread = Math.sqrt((this.gravity! * mass) / KEPT / 2);
+      return [-1, 1].flatMap((side) =>
+        clump(box.lx / 2 + side * 0.25 * size, box.ly / 2, 0.05 * size, count, spread, 0.9).map(([x, y, vx, vy]) => [
+          x, y, vx, vy + 0.7 * side, mass / count, 0,
+        ]),
+      );
+    },
+  },
+  {
     // After P. O. Lindblad (1960), who followed about a hundred stars on the
     // BESK computer in Stockholm: three rings of stars circling in the fixed
     // pull of the rest of the galaxy, the middle ring nudged towards two
