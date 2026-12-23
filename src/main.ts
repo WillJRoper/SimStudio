@@ -487,6 +487,45 @@ function newCanvas() {
 let opened = false;
 
 /** Hand the user a file to keep. */
+/** The picture on the canvas with the colourbars drawn onto it as the page shows them, so it can be read on its own. */
+function withBars() {
+  const strip = $("colourbar");
+  if (strip.hidden) return canvas;
+  const out = document.createElement("canvas");
+  [out.width, out.height] = [canvas.width, canvas.height];
+  const ctx = out.getContext("2d")!;
+  ctx.drawImage(canvas, 0, 0);
+  const frame = canvas.getBoundingClientRect();
+  ctx.scale(canvas.width / frame.width, canvas.height / frame.height);
+  ctx.translate(-frame.left, -frame.top);
+  const box = (el: Element) => el.getBoundingClientRect();
+  const fill = (el: Element, style: string | CanvasGradient) => {
+    const { left, top, width, height } = box(el);
+    ctx.fillStyle = style;
+    ctx.fillRect(left, top, width, height);
+  };
+  fill(strip, getComputedStyle(strip).backgroundColor);
+  ctx.textBaseline = "middle";
+  for (const bar of strip.querySelectorAll(".colourbar-bar")) {
+    // The bar's colours are read back from its own gradient, evenly spaced as the browser draws them.
+    const colours = getComputedStyle(bar).backgroundImage.match(/rgba?\([^)]*\)/g) ?? [];
+    const { left, right } = box(bar);
+    const blend = ctx.createLinearGradient(left, 0, right, 0);
+    colours.forEach((colour, i) => blend.addColorStop(colours.length > 1 ? i / (colours.length - 1) : 0, colour));
+    fill(bar, blend);
+  }
+  for (const words of strip.querySelectorAll(".colourbar-name > span, .colourbar-ticks span")) {
+    const style = getComputedStyle(words);
+    const { top, height } = box(words);
+    // A name starts where its symbol would have stood: the symbol is not drawn.
+    const { left } = box(words.closest(".colourbar-name") ?? words);
+    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    ctx.fillStyle = style.color;
+    ctx.fillText(words.textContent ?? "", left, top + height / 2);
+  }
+  return out;
+}
+
 function download(blob: Blob, name: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -2007,7 +2046,7 @@ async function start() {
     renderer!.draw(layers, physics.gamma, faint, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
     if (wantPicture) {
       wantPicture = false;
-      canvas.toBlob((blob) => blob && download(blob, "simulation.png"));
+      withBars().toBlob((blob) => blob && download(blob, "simulation.png"));
     }
     say("status-zoom", keyed("zoom", `×${(fitScale() / view.scale).toFixed(1)}`));
     showRuler();

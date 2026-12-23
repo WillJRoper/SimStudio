@@ -2207,3 +2207,20 @@ kbd {
     overflow-y: auto;
   }
 }
+
+/* A small desktop window has the folded top bar but still has width: its panels float at the side as on a big one,
+   and do not take the bottom of an already short canvas. */
+@media (min-width: 600px) and (max-width: 900px) and (min-height: 481px) {
+  .layers,
+  .physics,
+  .readouts {
+    top: 14px;
+    left: 14px;
+    right: auto;
+    bottom: auto;
+    width: 330px;
+    max-width: calc(100% - 28px);
+    max-height: calc(100% - 28px);
+    border-width: 1px;
+  }
+}
