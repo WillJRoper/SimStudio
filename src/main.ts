@@ -2011,6 +2011,9 @@ async function start() {
     return;
   }
 
+  // A sleeping laptop or a driver fault can take the device away; without this the canvas just freezes.
+  void gpu.device.lost.then(() => message("The graphics device was lost, so the simulation has stopped. Reload the page to start again."));
+
   renderer = new FieldRenderer(gpu);
 
   // Solver checks, run by opening the app with ?check on the address.
