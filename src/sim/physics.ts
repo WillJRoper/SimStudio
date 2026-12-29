@@ -79,8 +79,10 @@ export const PLAIN: Physics = {
   feedback: { starHeat: false, starKick: false, starEnergy: 20, burn: 0.05, holeHeat: false, holeKick: false, holeEnergy: 20 },
 };
 
-// Where each setting lived before they were grouped by process (files and
-// links from back then are still about, so we keep reading them).
+/**
+ * Where each setting lived before they were grouped by process (files and
+ * links from back then are still about, so we keep reading them).
+ */
 const BEFORE: Record<string, [Process, string]> = {
   gravity: ["gravity", "on"],
   strength: ["gravity", "strength"],
@@ -105,7 +107,7 @@ const BEFORE: Record<string, [Process, string]> = {
   burn: ["feedback", "burn"],
 };
 
-// How far a value from outside may go before the solver stops coping.
+/** How far a value from outside may go before the solver stops coping. */
 const MOST: Record<string, [number, number]> = { gamma: [1.01, 3], strength: [0.01, 100], efficiency: [0.001, 1], reach: [1, 3] };
 
 /**
@@ -137,6 +139,8 @@ export function tuned(base: Physics, ...tunings: Tuning[]): Physics {
  */
 export function changes(from: Physics, to: Physics): Tuning {
   const out: Record<string, Record<string, unknown>> = {};
+
+  // Go through every setting of every process
   for (const [process, group] of Object.entries(to)) {
     for (const [key, value] of Object.entries(group)) {
       // Is this one any different?
@@ -163,8 +167,15 @@ export function sound(given: unknown): Tuning {
   // Nothing to do if we weren't given settings at all
   if (typeof given !== "object" || given === null) return out;
 
-  /** Keep one setting, if it is one we know and the value is the right kind. */
+  /**
+   * Keep one setting, if it is one we know and the value is the right kind.
+   *
+   * @param process The process the setting belongs to.
+   * @param key The setting's name within its group.
+   * @param value The value given for it.
+   */
   const keep = (process: string, key: string, value: unknown) => {
+    // Nothing to do if we don't know the setting, or the value is the wrong kind
     const usual = (PLAIN as unknown as Record<string, Record<string, unknown>>)[process]?.[key];
     if (usual === undefined || typeof value !== typeof usual) return;
 
@@ -177,6 +188,7 @@ export function sound(given: unknown): Tuning {
     (out[process] ??= {})[key] = value;
   };
 
+  // Take each thing we were given in turn
   for (const [name, value] of Object.entries(given)) {
     // A group of settings for one process?
     if (typeof value === "object" && value !== null) {

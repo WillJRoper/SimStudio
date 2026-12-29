@@ -1,5 +1,8 @@
-// Small line drawings for the things that can be painted and shown.
+/**
+ * Small line drawings for the things that can be painted and shown.
+ */
 
+/** The inside of each drawing, as SVG markup on a 24 by 24 grid. */
 const GLYPHS: Record<string, string> = {
   // Drifting wisps.
   gas: '<path d="M3 8c3-3 6 3 9 0s6-3 9 0M3 13c3-3 6 3 9 0s6-3 9 0M3 18c3-3 6 3 9 0s6-3 9 0"/>',
@@ -11,5 +14,11 @@ const GLYPHS: Record<string, string> = {
   "black hole": '<circle cx="12" cy="12" r="4" fill="currentColor"/><ellipse cx="12" cy="12" rx="9.5" ry="3.5"/>',
 };
 
-/** The drawing for a material or layer, as SVG markup that takes the text colour. */
+/**
+ * The drawing for a material or layer, as SVG markup that takes the text colour.
+ *
+ * @param name The material or layer to draw.
+ *
+ * @returns The markup (an empty drawing for a name with no glyph).
+ */
 export const glyph = (name: string) => `<svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[name] ?? ""}</svg>`;

@@ -1,3 +1,7 @@
+/**
+ * Tests of the physics settings: tuning them, finding what changed, and checking ones read in.
+ */
+
 import { expect, test } from "vitest";
 import { changes, PLAIN, sound, tuned } from "./physics";
 

@@ -1,5 +1,7 @@
 // Shared by every simulation pass. Gas state is conserved: (density, x momentum, y momentum, energy).
 
+// The settings and the clock, shared by every pass. The page writes them by
+// their place in the list, so the order here matters.
 struct Params {
   dt: f32,          // time step chosen by the clock pass
   time: f32,        // simulation time so far
@@ -39,39 +41,73 @@ struct Params {
   spare2: f32,
 };
 
-// What an edge of the box does. `params.edges` holds one for each edge, two bits apiece: left, right, top, bottom.
-// Opposite edges wrap together or not at all.
-const WRAP = 0; // round to the far side
-const OPEN = 1; // lets things out
-const WALL = 2; // bounces them back
-const WIND = 3; // gas blows in
+// What an edge of the box does. `params.edges` holds one for each edge, two bits apiece: left,
+// right, top, bottom. Opposite edges wrap together or not at all.
 
-// The edge at the low (`side` below zero) or high end of a direction.
+// The edge leads round to the far side.
+const WRAP = 0;
+
+// The edge lets things out.
+const OPEN = 1;
+
+// The edge bounces them back.
+const WALL = 2;
+
+// Gas blows in through the edge.
+const WIND = 3;
+
+// What the edge at one end of a direction does.
+//
+// `axis` is the direction (0 for x, 1 for y) and `side` picks the end: below
+// zero for the low end, above for the high one. We get back one of WRAP, OPEN,
+// WALL and WIND.
 fn edgeKind(axis: i32, side: i32) -> i32 {
   return (i32(params.edges) >> u32(4 * axis + select(0, 2, side > 0))) & 3;
 }
 
+// Does the box wrap round along a direction?
+//
+// `axis` is the direction (0 for x, 1 for y). Opposite edges wrap together, so
+// asking the low one is enough. True if it wraps.
 fn wraps(axis: i32) -> bool {
   return edgeKind(axis, -1) == WRAP;
 }
 
-// The index standing in for `c` along a direction of `n` cells: round the back, mirrored in a wall, or the edge cell.
+// The index standing in for `c` along a direction of `n` cells: round the back, mirrored in a
+// wall, or the edge cell.
+//
+// `c` is the index, which may be off the grid, `n` the number of cells that way
+// and `axis` the direction (0 for x, 1 for y). We get back an index on the grid.
 fn fold(c: i32, n: i32, axis: i32) -> i32 {
+  // Does this direction wrap? Then go round the back
   if (wraps(axis)) { return ((c % n) + n) % n; }
+
+  // Off the low end or the high end with a wall there? Then it's the cell's mirror image
   if (c < 0 && edgeKind(axis, -1) == WALL) { return min(-1 - c, n - 1); }
   if (c >= n && edgeKind(axis, 1) == WALL) { return max(2 * n - 1 - c, 0); }
+
+  // Otherwise the edge cell stands in for anything beyond it
   return clamp(c, 0, n - 1);
 }
 
+// The cell standing in for `c` on a grid of `n` cells, folding each direction in turn.
+//
+// `c` is the cell, which may be off the grid, and `n` the size of the grid. We
+// get back a cell on the grid.
 fn foldCell(c: vec2i, n: vec2i) -> vec2i {
   return vec2i(fold(c.x, n.x, 0), fold(c.y, n.y, 1));
 }
 
 // Whether a cell lies beyond an edge that does not wrap.
+//
+// `c` is the cell and `n` the size of the grid. True if the cell is off the
+// grid in a direction that does not lead round to the far side.
 fn offGrid(c: vec2i, n: vec2i) -> bool {
   return (!wraps(0) && (c.x < 0 || c.x >= n.x)) || (!wraps(1) && (c.y < 0 || c.y >= n.y));
 }
 
+// One particle: a star, a bit of dark matter or a sink. The page reads and
+// writes these eight floats at a time.
 struct Particle {
   pos: vec2f,
   vel: vec2f,
@@ -87,34 +123,57 @@ struct Tally {
   born: atomic<u32>,  // particles the gas has made
 };
 
+// Pi, as near as a float holds it.
 const PI = 3.14159265;
+
 // Half-width of the square of cells that covers a sink's reach.
 const REACH_CELLS = 3;
+
 // Values per cell in the trade buffer, where particles and gas hand things to each other:
-// feedback energy and its push (x, y), then a sink's claim or the mass and momentum (x, y) it is given.
+// feedback energy and its push (x, y), then a sink's claim or the mass and momentum (x, y) it is
+// given.
 const TRADE = 6u;
+
 // Share of feedback energy that ends up as motion when it is given as a push;
 // the rest is taken to be radiated away at once, as it is behind a real blast wave.
 const PUSH = 0.1;
+
 // Feedback heats or pushes gas no further than this temperature, or the time step would collapse.
 const HOT = 20.0;
+
 // Gas makes stars when it cannot hold itself up across this many cells.
 const JEANS_CELLS = 4.0;
 
-// Painted particles fill the pool from the bottom; those the gas makes fill it from the top.
+// Where a particle lives in the pool. Painted particles fill the pool from the
+// bottom; those the gas makes fill it from the top.
+//
+// `i` counts through the particles in use, the painted ones first. We get back
+// the particle's slot in the pool.
 fn slot(i: u32) -> u32 {
+  // A painted one? Those sit where they are counted
   let painted = u32(params.count);
   if (i < painted) { return i; }
+
+  // If not, the gas made it, so count down from the top
   return POOL - 1u - (i - painted);
 }
 
+// The least density a cell may hold.
 const RHO_FLOOR = 1e-6;
+
+// The least pressure a cell may hold.
 const P_FLOOR = 1e-8;
 
 // Conserved state to primitive (density, vx, vy, pressure).
+//
+// `u` is the conserved state (density, x momentum, y momentum, energy) and
+// `gamma` the adiabatic index. We get back the primitive state, with density
+// and pressure held up to their floors.
 fn toPrim(u: vec4f, gamma: f32) -> vec4f {
   let rho = max(u.x, RHO_FLOOR);
   let v = u.yz / rho;
+
+  // Pressure comes from what is left of the energy once the motion is taken out
   let p = max((gamma - 1.0) * (u.w - 0.5 * rho * dot(v, v)), P_FLOOR);
   return vec4f(rho, v, p);
 }

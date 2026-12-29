@@ -1,4 +1,7 @@
-// The physics panel: a list of the processes, each with an on/off switch, opening to its description and sliders.
+/**
+ * The physics panel: a list of the processes, each with an on/off switch, opening to its
+ * description and sliders.
+ */
 
 import type { Physics, Process as Name, Tuning } from "../sim/physics";
 import { logSlider, type Shown } from "./slider";
@@ -7,11 +10,15 @@ import type { Kind } from "../units";
 /** Where a setting lives: its process, then its name there. */
 type Place = { [P in Name]: [P, keyof Physics[P] & string] }[Name];
 
+/** One slider of a process: what it is called, where its ends are and which setting it moves. */
 interface Slider {
+  /** The slider's name. */
   label: string;
   /** The ends of the slider, as shown. */
   min: number;
+  /** The top end of the slider, as shown. */
   max: number;
+  /** The setting it moves. */
   at: Place;
   /** The kind of quantity shown, when it has real units. */
   kind?: Kind;
@@ -23,20 +30,26 @@ interface Slider {
   bare?: string;
 }
 
+/** One process on the panel: its name, what it does, its switches and its sliders. */
 interface Process {
+  /** What the process is called. */
   name: string;
+  /** What it does, in a few sentences. */
   about: string;
   /** Its one switch; a process without one is on when any of its `parts` is. */
   at?: Place;
   /** Rows of lesser switches, each a name and its [label, setting] pairs. */
   parts?: { name: string; switches: [string, Place][] }[];
+  /** Its sliders, in the order shown. */
   sliders: Slider[];
   /** Why it would be doing nothing as things stand, or "". */
   idle?: (now: Physics) => string;
 }
 
+/** What an idle process says when all it lacks is gas motion. */
 const STILL = "Doing nothing: it needs gas motion, which is off.";
 
+/** The processes, in the order the panel lists them. */
 const PROCESSES: Process[] = [
   {
     name: "gravity",
@@ -98,8 +111,16 @@ const PROCESSES: Process[] = [
   },
 ];
 
-/** An on/off switch: a small button that says which it is. */
+/**
+ * An on/off switch: a small button that says which it is.
+ *
+ * @param label What the switch is for, for assistive technology.
+ * @param press What pressing it does.
+ *
+ * @returns The button, and a function that sets which way it reads.
+ */
 function onOff(label: string, press: () => void): { button: HTMLButtonElement; show: (on: boolean) => void } {
+  // Make the button, and tell assistive technology it is a switch
   const button = document.createElement("button");
   button.className = "switch";
   button.setAttribute("role", "switch");
@@ -115,25 +136,52 @@ function onOff(label: string, press: () => void): { button: HTMLButtonElement; s
 }
 
 /**
- * Build the panel inside `panel`. `get` gives the settings as they stand and
- * `change` applies new ones. Returns a function that brings the panel up to
- * date with them.
+ * Build the physics panel inside `panel`.
+ *
+ * @param panel The element to build the panel in.
+ * @param get Gives the settings as they stand.
+ * @param change Applies new settings.
+ * @param unit Gives the unit to show a value of a kind in.
+ *
+ * @returns A function that brings the panel up to date with the settings.
  */
 export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (changed: Tuning) => void, unit: (kind: Kind, value: number) => Shown): () => void {
+  // Which process is open (none to begin with)
   let open = -1;
 
-  /** Read the setting at a place, as it stands. */
+  /**
+   * Read the setting at a place, as it stands.
+   *
+   * @param at Where the setting lives.
+   *
+   * @returns Its value.
+   */
   const read = (at: Place) => (get()[at[0]] as Record<string, number | boolean>)[at[1]];
 
-  /** The tuning that sets the setting at a place. */
+  /**
+   * The tuning that sets the setting at a place.
+   *
+   * @param at Where the setting lives.
+   * @param value What to set it to.
+   *
+   * @returns The tuning.
+   */
   const set = (at: Place, value: number | boolean): Tuning => ({ [at[0]]: { [at[1]]: value } });
+
+  // Each process adds a function here that brings its own row up to date
   const shown: (() => void)[] = [];
+
+  /** Bring every process's row up to date. */
   const show = () => shown.forEach((each) => each());
 
   PROCESSES.forEach((process, i) => {
+    // Find the switches that turn this process on: its own, or those of all its parts
     const places = process.at ? [process.at] : process.parts!.flatMap((part) => part.switches.map(([, at]) => at));
+
+    /** Whether the process is on: any of its switches is. */
     const on = () => places.some((at) => read(at));
 
+    // The heading: the name, which opens and shuts the process, and its switch
     const row = document.createElement("div");
     row.className = "process";
     const head = document.createElement("div");
@@ -141,9 +189,11 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
     const name = document.createElement("button");
     name.className = "text-button process-name";
     name.onclick = () => {
+      // Open this one, or shut it if it was open already
       open = open === i ? -1 : i;
       show();
     };
+
     // A process with parts goes off all at once, and comes back on as heat from each.
     const main = onOff(process.name, () => {
       const lit = on();
@@ -153,12 +203,15 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
     });
     head.append(name, main.button);
 
+    // The body, shown while the process is open: what it does and why it may be idle
     const body = document.createElement("div");
     body.className = "process-body";
     const about = document.createElement("p");
     about.textContent = process.about;
     const idle = document.createElement("p");
     idle.className = "idle";
+
+    // A line of lesser switches for each part, if it has any
     const parts = (process.parts ?? []).map((part) => {
       const line = document.createElement("div");
       line.className = "part";
@@ -166,6 +219,7 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
       title.textContent = part.name;
       line.append(title);
       const switches = part.switches.map(([label, at]) => {
+        // Each switch flips its own setting
         const each = onOff(`${part.name}: ${label}`, () => change(set(at, !read(at))));
         const wrap = document.createElement("label");
         wrap.append(label, each.button);
@@ -175,9 +229,18 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
       body.append(line);
       return () => switches.forEach((each) => each());
     });
+
+    // Then the sliders
     const sliders = process.sliders.map((slider) => {
       const { at, asSpeed } = slider;
+
+      /** The setting this slider moves, as it stands. */
       const value = () => read(at) as number;
+
+      // A strength kept as an energy per unit mass is shown as the speed it would give, v = sqrt(2
+      // E).
+      // The unit is chosen for the middle of the slider, and falls back on the bare label with no
+      // real units
       return logSlider(
         slider.label,
         slider.min,
@@ -193,20 +256,29 @@ export function physicsPanel(panel: HTMLElement, get: () => Physics, change: (ch
         },
       );
     });
+
+    // Put the row together and onto the panel
     body.prepend(about, idle);
     body.append(...sliders.map((slider) => slider.row));
     row.append(head, body);
     panel.append(row);
 
     shown.push(() => {
+      // Show whether we're open, and whether we're on
       name.textContent = `${i === open ? "▾" : "▸"} ${process.name}`;
       name.setAttribute("aria-expanded", String(i === open));
       main.show(on());
       body.hidden = i !== open;
+
+      // Is the process on but with nothing to do? Then say why
       idle.textContent = on() ? (process.idle?.(get()) ?? "") : "";
+
       // A process that is on but can do nothing shows it without being opened.
       main.button.classList.toggle("idle", !!idle.textContent);
       idle.hidden = !idle.textContent;
+
+      // Bring the lesser switches and the sliders up to date (sliders are greyed while the process
+      // is off)
       parts.forEach((each) => each());
       for (const slider of sliders) {
         slider.row.classList.toggle("off", !on());

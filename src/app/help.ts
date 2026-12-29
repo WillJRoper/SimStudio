@@ -1,4 +1,9 @@
-// Help and looks: the theme, the logo, the tour of the page and the help menu.
+/**
+ * Help and looks: the theme, the logo, the tour of the page and the help menu.
+ *
+ * The theme is remembered between visits, the logo is recoloured to follow it, and the help menu
+ * offers the tour, the list of keys and a way to report a problem.
+ */
 
 import logoSvg from "../../design/logo.svg?raw";
 import { $, save, saved } from "../ui/dom";
@@ -8,29 +13,42 @@ import { ask } from "./notices";
 
 // --- Theme -----------------------------------------------------------------
 
+/** The two looks the page comes in. */
 type Theme = "dark" | "light";
+
+/** The theme in use: the one saved from the last visit, else whichever the system prefers. */
 let theme = (saved("theme") ?? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")) as Theme;
 
+/** Put the theme in hand on the page, where the style sheet picks it up. */
 function applyTheme() {
   document.documentElement.dataset.theme = theme;
 }
 
+/** Swap between the dark and light themes, and remember the choice for next time. */
 function toggleTheme() {
+  // Flip it
   theme = theme === "dark" ? "light" : "dark";
+
+  // Remember it and show it
   save("theme", theme);
   applyTheme();
 }
+
+// Dress the page as soon as we know the theme
 applyTheme();
 
 // --- Logo ------------------------------------------------------------------
 
 // The file carries fixed colours so it works on its own; here it follows the theme.
+// (we drop its backdrop and its ink colour, and point its panel colour at the theme's)
 $("logo").innerHTML = logoSvg
   .replace(/<rect[^>]*\/>/, "")
   .replace(' color="#F6F0E4"', "")
   .replaceAll("#131C22", "var(--panel)");
 
-// The tour of the page. On a narrow screen the top bar's buttons are folded into the menu button.
+/**
+ * The tour of the page. On a narrow screen the top bar's buttons are folded into the menu button.
+ */
 export const TOUR: Stop[] = [
   { say: "SimStudio is paint for simulations of the cosmos. Paint gas, stars, dark matter and black holes, press play, and gravity and gas dynamics take over, worked out with the methods astrophysicists use." },
   { at: "#materials", say: "Start by picking what to paint with." },
@@ -49,6 +67,8 @@ export const TOUR: Stop[] = [
   { at: "#file, #menu", say: "file saves and opens your work, and takes pictures and video." },
   { at: "#help, #menu", say: "help brings this tour back, and lists the keys." },
 ];
+
+/** The list of keys the help menu shows, laid out in columns for a fixed-width face. */
 const KEY_HELP = `space  play or pause        .  step
 space + drag  pan           wheel or pinch  zoom
 ctrl or cmd + z  undo       ctrl or cmd + shift + z  redo
@@ -59,6 +79,7 @@ p pencil   s spray   b bucket   e eraser   i eyedropper   t stamp
 l lasso    x box     m move     v velocity r spin
 h temperature         w stir     k explode`;
 
+// The help menu: the tour, the keys, somewhere to report a problem and the theme switch
 menu($("help"), () => [
   { label: "tour", run: () => tour(TOUR) },
   { label: "keys", run: () => void ask(KEY_HELP, "close", "") },
