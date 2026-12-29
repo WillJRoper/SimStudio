@@ -1,7 +1,7 @@
 // Guided lessons: a scene, and steps that each tell when they have been done.
 
 import type { Sums } from "./readouts";
-import type { Physics } from "./sim/gas";
+import type { Physics, Tuning } from "./sim/physics";
 
 /** What a step can look at to tell whether it is done. */
 export interface Progress {
@@ -18,7 +18,7 @@ export interface Lesson {
   /** The scene it starts from, by name. */
   scene: string;
   /** Physics settings changed from the scene's own, when the lesson is to switch them on. */
-  physics?: Partial<Physics>;
+  physics?: Tuning;
   steps: { say: string; done: (now: Progress) => boolean }[];
 }
 
@@ -40,23 +40,23 @@ export const LESSONS: Lesson[] = [
       {
         say: "Click the left end of the tape to go back to the start. Then open physics, click gravity, double its strength, and play again: a harder pull, a tighter pass.",
         // A slider set to read 2 may sit a hair under it.
-        done: (now) => now.physics.strength >= 1.9 && now.time > 0.3,
+        done: (now) => now.physics.gravity.strength >= 1.9 && now.time > 0.3,
       },
     ],
   },
   {
     name: "make stars",
     scene: "collapsing cloud",
-    physics: { cooling: false, forming: false, starHeat: false, starKick: false, holeHeat: false },
+    physics: { cooling: { on: false }, starFormation: { on: false }, feedback: { starHeat: false, starKick: false, holeHeat: false } },
     steps: [
       {
         say: "This cloud of gas is falling in under its own gravity. Press play: as it is squeezed it heats up, and the heat holds it up.",
         done: (now) => now.time > 0.05,
       },
-      { say: "Hot gas cannot make stars. Open physics and switch cooling on.", done: (now) => now.physics.cooling },
+      { say: "Hot gas cannot make stars. Open physics and switch cooling on.", done: (now) => now.physics.cooling.on },
       {
         say: "Now let cold, dense gas turn into stars: open physics and switch star formation on.",
-        done: (now) => now.physics.forming,
+        done: (now) => now.physics.starFormation.on,
       },
       {
         say: "Play until a tenth of the gas has become stars. The readouts panel shows the masses.",

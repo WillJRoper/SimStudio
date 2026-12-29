@@ -180,6 +180,118 @@ fn chance(k: u32, salt: u32) -> f32 {
   return f32((x >> 22u) ^ x) / 4294967296.0;
 }
 
+// The gas in one cell, as the processes below pass it along: density, momentum
+// and heat (its energy without the energy of its motion).
+struct Gas {
+  rho: f32,
+  mom: vec2f,
+  heat: f32,
+};
+
+// Black holes feeding. A cell in a sink's reach holds the sink's mass, negated,
+// as a claim. Its gas falls in on the time an orbit round the sink and the gas
+// gathered there takes, more slowly the hotter it is, as in Bondi accretion.
+// The cell leaves what it gave for the sink to collect.
+fn fed(before: Gas, k: u32) -> Gas {
+  var gas = before;
+  let g = params.gamma;
+  let G = params.gravity / (4.0 * PI);
+  let area = 1.0 / (params.n * params.n);
+
+  // Nothing to do if no sink has a claim on us
+  let claim = bitcast<f32>(atomicLoad(&trade[TRADE * k + 3u]));
+  if (claim == 0.0) { return gas; }
+
+  var given = vec3f(0.0);
+  let reach = params.reach / params.n;
+  // In two dimensions the orbital speed round a mass is the same at every distance.
+  let orbit = 2.0 * G * (-claim + gas.rho * PI * reach * reach);
+  if (claim < 0.0 && params.appetite > 0.0) {
+    let sound = g * (g - 1.0) * gas.heat / gas.rho;
+    let share = 1.0 - exp(-params.dt * params.appetite * sqrt(orbit) / reach * pow(orbit / (orbit + sound), 1.5));
+    given = share * area * vec3f(gas.rho, gas.mom);
+    gas.rho *= 1.0 - share;
+    gas.mom *= 1.0 - share;
+    gas.heat *= 1.0 - share;
+  }
+  atomicStore(&trade[TRADE * k + 3u], bitcast<u32>(given.x));
+  atomicStore(&trade[TRADE * k + 4u], bitcast<u32>(given.y));
+  atomicStore(&trade[TRADE * k + 5u], bitcast<u32>(given.z));
+  return gas;
+}
+
+// Feedback: the energy left here by young stars and feeding black holes. What
+// came with a direction goes into motion that way; the rest is heat.
+fn heated(before: Gas, k: u32) -> Gas {
+  var gas = before;
+
+  // Nothing to do if nothing was left for us
+  let energy = bitcast<f32>(atomicExchange(&trade[TRADE * k], 0u));
+  if (energy <= 0.0) { return gas; }
+
+  let push = vec2f(
+    bitcast<f32>(atomicExchange(&trade[TRADE * k + 1u], 0u)),
+    bitcast<f32>(atomicExchange(&trade[TRADE * k + 2u], 0u)),
+  );
+  // ponytail: energy that would take thin gas past HOT is dropped, not shared with neighbours.
+  let most = gas.rho * HOT / (params.gamma - 1.0);
+  let along = min(min(length(push), energy), most);
+  if (along > 0.0) { gas.mom += normalize(push) * sqrt(2.0 * gas.rho * along); }
+  gas.heat = min(gas.heat + energy - along, max(gas.heat, most));
+  return gas;
+}
+
+// Cooling at a rate that goes as density squared times the square root of
+// temperature, which has an exact answer over a step however long.
+fn cooled(before: Gas) -> Gas {
+  var gas = before;
+  let g = params.gamma;
+
+  // Is cooling on, and are we above the coldest allowed?
+  let temp = (g - 1.0) * gas.heat / gas.rho;
+  if (params.cooling <= 0.0 || temp <= params.floorTemp) { return gas; }
+
+  let root = max(sqrt(params.floorTemp), sqrt(temp) - 0.5 * params.cooling * gas.rho * params.dt);
+  gas.heat = gas.rho * root * root / (g - 1.0);
+  return gas;
+}
+
+// Star formation. Gas that is dense, flowing together (`converging`) and too
+// cold to hold itself up turns into stars, a share each free-fall time and one
+// star at a time by chance. Too cold means its own gravity beats its pressure
+// across a few cells: in a sheet, sound speed squared under G times density
+// times that length.
+fn formed(before: Gas, c: vec2i, k: u32, converging: bool) -> Gas {
+  var gas = before;
+  let g = params.gamma;
+  let G = params.gravity / (4.0 * PI);
+  let area = 1.0 / (params.n * params.n);
+
+  // Can this cell make a star at all?
+  let cold = g * (g - 1.0) * gas.heat / gas.rho < G * gas.rho * JEANS_CELLS / params.n;
+  if (params.forming <= 0.0 || gas.rho <= params.dense || !converging || !cold) { return gas; }
+
+  // Does it make one this step?
+  let mass = min(params.starMass, 0.5 * gas.rho * area);
+  if (chance(k, 0u) >= params.efficiency * params.dt * sqrt(G * gas.rho) * gas.rho * area / mass) { return gas; }
+
+  // Ok, we have a star, but is there room for it?
+  let s = atomicAdd(&tally.born, 1u);
+  if (f32(s) >= params.bornLimit || params.count + f32(s) >= params.limit) {
+    atomicSub(&tally.born, 1u);
+    return gas;
+  }
+
+  // Make the star and take its mass out of the gas
+  let at = (vec2f(c) + vec2f(chance(k, 1u), chance(k, 2u))) / params.n;
+  particles[POOL - 1u - s] = Particle(at, gas.mom / gas.rho, mass, 0.0, mass, params.time);
+  let kept = 1.0 - mass / (gas.rho * area);
+  gas.rho *= kept;
+  gas.mom *= kept;
+  gas.heat *= kept;
+  return gas;
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let c = vec2i(id.xy);
@@ -200,87 +312,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Last line of defence: no cell is left with less than the least density or
   // heat. A cell emptied that far starts again at rest, since what little
   // momentum it kept would otherwise be a huge speed and stall the clock.
-  var rho = max(u.x, RHO_FLOOR);
-  var mom = select(vec2f(0.0), u.yz, u.x >= RHO_FLOOR);
-  var heat = max(u.w - 0.5 * dot(mom, mom) / rho, P_FLOOR / (params.gamma - 1.0));
+  let rho = max(u.x, RHO_FLOOR);
+  let mom = select(vec2f(0.0), u.yz, u.x >= RHO_FLOOR);
+  var gas = Gas(rho, mom, max(u.w - 0.5 * dot(mom, mom) / rho, P_FLOOR / (params.gamma - 1.0)));
 
+  // The gas has moved; now each process takes its turn with what is in the cell
   let k = u32(c.y) * u32(params.nx) + u32(c.x);
-  let g = params.gamma;
-  let G = params.gravity / (4.0 * PI);
-  let area = 1.0 / (params.n * params.n);
-
-  // A cell in a sink's reach holds the sink's mass, negated, as a claim. Its gas
-  // falls in on the time an orbit round the sink and the gas gathered there
-  // takes, more slowly the hotter it is, as in Bondi accretion. The cell leaves
-  // what it gave for the sink to collect.
-  let claim = bitcast<f32>(atomicLoad(&trade[TRADE * k + 3u]));
-  let reach = params.reach / params.n;
-  if (claim != 0.0) {
-    var given = vec3f(0.0);
-    // In two dimensions the orbital speed round a mass is the same at every distance.
-    let orbit = 2.0 * G * (-claim + rho * PI * reach * reach);
-    if (claim < 0.0 && params.appetite > 0.0) {
-      let sound = g * (g - 1.0) * heat / rho;
-      let share = 1.0 - exp(-params.dt * params.appetite * sqrt(orbit) / reach * pow(orbit / (orbit + sound), 1.5));
-      given = share * area * vec3f(rho, mom);
-      rho *= 1.0 - share;
-      mom *= 1.0 - share;
-      heat *= 1.0 - share;
-    }
-    atomicStore(&trade[TRADE * k + 3u], bitcast<u32>(given.x));
-    atomicStore(&trade[TRADE * k + 4u], bitcast<u32>(given.y));
-    atomicStore(&trade[TRADE * k + 5u], bitcast<u32>(given.z));
-  }
-
-  // Feedback energy left here by young stars. What came with a direction goes
-  // into motion that way; the rest is heat.
-  let energy = bitcast<f32>(atomicExchange(&trade[TRADE * k], 0u));
-  if (energy > 0.0) {
-    let push = vec2f(
-      bitcast<f32>(atomicExchange(&trade[TRADE * k + 1u], 0u)),
-      bitcast<f32>(atomicExchange(&trade[TRADE * k + 2u], 0u)),
-    );
-    // ponytail: energy that would take thin gas past HOT is dropped, not shared with neighbours.
-    let most = rho * HOT / (g - 1.0);
-    let along = min(min(length(push), energy), most);
-    if (along > 0.0) { mom += normalize(push) * sqrt(2.0 * rho * along); }
-    heat = min(heat + energy - along, max(heat, most));
-  }
-
-  // Cooling at a rate that goes as density squared times the square root of
-  // temperature, which has an exact answer over a step however long.
-  if (params.cooling > 0.0) {
-    let temp = (g - 1.0) * heat / rho;
-    if (temp > params.floorTemp) {
-      let root = max(sqrt(params.floorTemp), sqrt(temp) - 0.5 * params.cooling * rho * params.dt);
-      heat = rho * root * root / (g - 1.0);
-    }
-  }
-
-  // Gas that is dense, flowing together and too cold to hold itself up turns
-  // into stars, a share each free-fall time and one star at a time by chance.
-  // Too cold means its own gravity beats its pressure across a few cells:
-  // in a sheet, sound speed squared under G times density times that length.
   let converging = right.w.y - left.w.y + up.w.z - down.w.z < 0.0;
-  let cold = g * (g - 1.0) * heat / rho < G * rho * JEANS_CELLS / params.n;
-  if (params.forming > 0.0 && rho > params.dense && converging && cold) {
-    var made = 0.0;
-    let mass = min(params.starMass, 0.5 * rho * area);
-    if (chance(k, 0u) < params.efficiency * params.dt * sqrt(G * rho) * rho * area / mass) { made = mass; }
-    if (made > 0.0) {
-      let s = atomicAdd(&tally.born, 1u);
-      if (f32(s) >= params.bornLimit || params.count + f32(s) >= params.limit) {
-        atomicSub(&tally.born, 1u); // no room
-      } else {
-        let at = (vec2f(c) + vec2f(chance(k, 1u), chance(k, 2u))) / params.n;
-        particles[POOL - 1u - s] = Particle(at, mom / rho, made, 0.0, made, params.time);
-        let kept = 1.0 - made / (rho * area);
-        rho *= kept;
-        mom *= kept;
-        heat *= kept;
-      }
-    }
-  }
+  gas = fed(gas, k);
+  gas = heated(gas, k);
+  gas = cooled(gas);
+  gas = formed(gas, c, k, converging);
 
-  textureStore(dst, c, vec4f(rho, mom, 0.5 * dot(mom, mom) / rho + heat));
+  textureStore(dst, c, vec4f(gas.rho, gas.mom, 0.5 * dot(gas.mom, gas.mom) / gas.rho + gas.heat));
 }

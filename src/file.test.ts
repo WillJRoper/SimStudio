@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { read, refit, write, type Saved } from "./file";
-import { PLAIN } from "./sim/gas";
+import { PLAIN } from "./sim/physics";
 
 const saved: Saved = {
   simstudio: 1, nx: 2, ny: 1, cellsPerUnit: 2, open: false, time: 0.5, physics: PLAIN,

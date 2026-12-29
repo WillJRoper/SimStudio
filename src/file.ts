@@ -1,6 +1,6 @@
 // Saving a simulation to a file and reading one back.
 
-import type { Physics } from "./sim/gas";
+import type { Physics } from "./sim/physics";
 import type { Edges } from "./edges";
 import type { Scale } from "./units";
 

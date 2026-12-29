@@ -4,6 +4,7 @@ import speedShader from "../shaders/gas_speed.wgsl?raw";
 import paintShader from "../shaders/paint.wgsl?raw";
 import stepShader from "../shaders/gas_step.wgsl?raw";
 import { edgeCode, edgesOf, wraps, type Edges } from "../edges";
+import { PLAIN, tuned, type Physics } from "./physics";
 import { BORN_ROOM, common, Gravity, GRID_MULTIPLE, MAX_PARTICLES, PARTICLE_FLOATS, POOL } from "./gravity";
 
 const WORKGROUP = 8;
@@ -21,73 +22,6 @@ const LIMIT = 14;
 const COOLING = 16;
 const WIND = 29;
 const FOREVER = 1e30;
-
-/** Which physics is switched on, and how strong. */
-export interface Physics {
-  gravity: boolean;
-  /** The gravitational constant. */
-  strength: number;
-  /** Whether the gas moves. Off, it stays as it is and only its pull is felt. */
-  hydro: boolean;
-  /** Adiabatic index: how hard the gas pushes back when squeezed. */
-  gamma: number;
-  cooling: boolean;
-  /** How fast gas cools: the rate goes as this times density squared times the square root of temperature. */
-  rate: number;
-  /** Temperature at which cooling stops. */
-  floor: number;
-  /** Whether dense gas that is flowing together turns into stars. */
-  forming: boolean;
-  /** Density above which it does. */
-  dense: number;
-  /** Share of that gas turned into stars each free-fall time. */
-  efficiency: number;
-  /** Mass of a new star. */
-  starMass: number;
-  /** How new stars give energy back to the gas: as heat, as an outward push, or half as each. */
-  starHeat: boolean;
-  starKick: boolean;
-  /** The same for black holes as they swallow gas. */
-  holeHeat: boolean;
-  holeKick: boolean;
-  /** Energy given back per unit mass of new star. */
-  energy: number;
-  /** Energy given back per unit mass a sink swallows. */
-  sinkEnergy: number;
-  /** Time over which a new star gives its energy out. */
-  burn: number;
-  /** Whether sinks, black holes among them, swallow gas. */
-  accretion: boolean;
-  /** How fast they swallow it, as a multiple of the orbital rate at their reach. */
-  appetite: number;
-  /** How far they reach for it, in cells; at most 3. */
-  reach: number;
-}
-
-/** Gas and nothing else. */
-export const PLAIN: Physics = {
-  gravity: false,
-  strength: 1,
-  hydro: true,
-  gamma: 5 / 3,
-  cooling: false,
-  rate: 10,
-  floor: 0.01,
-  forming: false,
-  dense: 10,
-  efficiency: 0.1,
-  starMass: 5e-5,
-  starHeat: false,
-  starKick: false,
-  holeHeat: false,
-  holeKick: false,
-  energy: 20,
-  sinkEnergy: 20,
-  burn: 0.05,
-  accretion: true,
-  appetite: 1,
-  reach: 2.5,
-};
 
 /** One segment of a brush stroke, in box coordinates. */
 export interface Brush {
@@ -340,7 +274,7 @@ export class GasSim {
     this.time = 0;
     this.dt = 0;
     this.physics = PLAIN;
-    this.setPhysics({ ...PLAIN, gamma, gravity: gravity > 0, strength: gravity || 1 });
+    this.setPhysics(tuned(PLAIN, { gas: { gamma }, gravity: { on: gravity > 0, strength: gravity || 1 } }));
   }
 
   /** Change the gas a windy edge blows in. */
@@ -351,25 +285,25 @@ export class GasSim {
   /** Switch physics on and off and set its strengths. `setState` leaves only gravity on. */
   setPhysics(physics: Physics) {
     const { device } = this.gpu;
-    const { strength, rate, floor, forming, dense, efficiency, starMass, energy } = physics;
+    const { gravity, gas, cooling, starFormation: stars, blackHoles: holes, feedback } = physics;
     // With both ways on, half the energy goes each way.
     const split = (heat: boolean, kick: boolean) => (kick ? (heat ? 0.5 : 1) : 0);
-    device.queue.writeBuffer(this.params, GAMMA * 4, new Float32Array([physics.gamma]));
-    device.queue.writeBuffer(this.params, GRAVITY * 4, new Float32Array([physics.gravity ? 4 * Math.PI * strength : 0]));
+    device.queue.writeBuffer(this.params, GAMMA * 4, new Float32Array([gas.gamma]));
+    device.queue.writeBuffer(this.params, GRAVITY * 4, new Float32Array([gravity.on ? 4 * Math.PI * gravity.strength : 0]));
     device.queue.writeBuffer(
       this.params,
       COOLING * 4,
       new Float32Array([
-        physics.cooling ? rate : 0, floor, forming ? 1 : 0, dense,
-        efficiency, starMass, physics.starHeat || physics.starKick ? energy : 0, split(physics.starHeat, physics.starKick),
-        physics.burn, physics.reach, physics.accretion ? physics.appetite : 0, physics.holeHeat || physics.holeKick ? physics.sinkEnergy : 0,
-        split(physics.holeHeat, physics.holeKick),
+        cooling.on ? cooling.rate : 0, cooling.floor, stars.on ? 1 : 0, stars.dense,
+        stars.efficiency, stars.starMass, feedback.starHeat || feedback.starKick ? feedback.starEnergy : 0, split(feedback.starHeat, feedback.starKick),
+        feedback.burn, holes.reach, holes.on ? holes.appetite : 0, feedback.holeHeat || feedback.holeKick ? feedback.holeEnergy : 0,
+        split(feedback.holeHeat, feedback.holeKick),
       ]),
     );
-    this.gravity.forming = forming;
+    this.gravity.forming = stars.on;
     this.writeLimits();
 
-    if (physics.gravity && !this.physics.gravity) {
+    if (gravity.on && !this.physics.gravity.on) {
       // The first potential is solved from nothing, so it takes several cycles.
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass();
@@ -422,19 +356,19 @@ export class GasSim {
       pass.setPipeline(this.clockPipeline);
       pass.setBindGroup(0, this.clockGroup);
       pass.dispatchWorkgroups(1);
-      if (this.physics.hydro) {
+      if (this.physics.gas.on) {
         pass.setPipeline(this.stepPipeline);
         pass.setBindGroup(0, this.stepGroups[this.current]);
         pass.dispatchWorkgroups(gx, gy);
       }
       this.gravity.encodeMove(pass);
-      if (this.physics.hydro) {
+      if (this.physics.gas.on) {
         this.current = 1 - this.current;
         // Only moving gas takes what is given, so with it still nothing is left to pile up.
         this.gravity.encodeGive(pass);
       }
       // Two cycles, starting from the last potential: with one, stars lose 5% of their energy in a collapse.
-      if (this.physics.gravity) this.gravity.encodeSolve(pass, this.current, 2);
+      if (this.physics.gravity.on) this.gravity.encodeSolve(pass, this.current, 2);
       pass.end();
     }
     device.queue.submit([encoder.finish()]);
@@ -552,7 +486,7 @@ export class GasSim {
     // So do the energy and gas owed between gas and particles, and the potential.
     const encoder = device.createCommandEncoder();
     encoder.clearBuffer(this.gravity.trade);
-    if (this.physics.gravity) {
+    if (this.physics.gravity.on) {
       const pass = encoder.beginComputePass();
       this.gravity.encodeSolve(pass, this.current, 10);
       pass.end();

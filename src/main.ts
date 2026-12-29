@@ -8,7 +8,8 @@ import { initGpu, type Gpu } from "./gpu";
 import { blankLayer, COMPONENTS, defaultRange, fitValues, PRESETS, startingLayers, type Component, type Layer, BRIGHTNESS_BAR, MOST_LAYERS } from "./layers";
 import { FieldRenderer } from "./render";
 import { runChecks } from "./sim/check";
-import { GasSim, PLAIN, type Physics, type Start } from "./sim/gas";
+import { GasSim, type Start } from "./sim/gas";
+import { changes, PLAIN, sound, tuned, type Physics, type Tuning } from "./sim/physics";
 import { read, refit, write, type Saved } from "./file";
 import { MAX_PARTICLES, PARTICLE_FLOATS } from "./sim/gravity";
 import { reseed, sample, SCENES } from "./sim/scenes";
@@ -192,7 +193,7 @@ async function valuesOf(layer: Layer): Promise<number[]> {
     for (let k = 0; k < state.length; k += 4) {
       const [rho, mx, my, energy] = state.subarray(k, k + 4);
       const speed = Math.hypot(mx, my) / rho;
-      out.push(layer.property === "density" ? rho : layer.property === "speed" ? speed : (physics.gamma - 1) * (energy / rho - 0.5 * speed * speed));
+      out.push(layer.property === "density" ? rho : layer.property === "speed" ? speed : (physics.gas.gamma - 1) * (energy / rho - 0.5 * speed * speed));
     }
     return out;
   }
@@ -289,17 +290,15 @@ function showLayerState() {
 }
 
 /** The physics a scene starts with. */
-const sceneSettings = (): Physics => ({
-  ...PLAIN,
-  starMass: PARTICLE_MASS,
-  gamma: scene().gamma,
-  gravity: !!scene().gravity,
-  strength: scene().gravity ?? 1,
-  ...scene().physics,
-});
+const sceneSettings = (): Physics =>
+  tuned(
+    PLAIN,
+    { starFormation: { starMass: PARTICLE_MASS }, gas: { gamma: scene().gamma }, gravity: { on: !!scene().gravity, strength: scene().gravity ?? 1 } },
+    scene().physics ?? {},
+  );
 
 /** Physics settings carried in by a shared link, used once for the first scene loaded. */
-let shared: Partial<Physics> = {};
+let shared: Tuning = {};
 /** Edges carried in by a shared link, used once likewise. */
 let sharedEdges: Edges | null = null;
 try {
@@ -307,22 +306,6 @@ try {
   sharedEdges = soundEdges(JSON.parse(linked.get("edges") ?? "null"));
 } catch {
   // A mangled link just opens the scene as it comes.
-}
-
-/** The settings from a link that can be trusted: known ones, of the right kind, within what the solver can take. */
-function sound(given: Record<string, unknown>): Partial<Physics> {
-  const most: Record<string, [number, number]> = { gamma: [1.01, 3], strength: [0.01, 100], efficiency: [0.001, 1], reach: [1, 3] };
-  const kept: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(given)) {
-    const usual = PLAIN[key as keyof Physics];
-    if (typeof value !== typeof usual || usual === undefined) continue;
-    if (typeof value === "number") {
-      if (!(value > 0) || !Number.isFinite(value)) continue;
-      const [low, high] = most[key] ?? [0, Infinity];
-      kept[key] = Math.min(high, Math.max(low, value));
-    } else kept[key] = value;
-  }
-  return kept;
 }
 
 /** Start the simulation from a gas state and particles, with these physics settings. */
@@ -357,7 +340,7 @@ function begin(start: Start, settings: Physics) {
   if (sim!.bodySize > 1.5 && stars) options.grain = starMass / stars;
   else if (wide) options.grain = PARTICLE_MASS;
   // Twice as fast as the particles start out, or as their own gravity can make them.
-  fast = count ? 2 * Math.sqrt(motion / mass + (settings.gravity ? settings.strength : 0) * mass) || 2 : 2;
+  fast = count ? 2 * Math.sqrt(motion / mass + (settings.gravity.on ? settings.gravity.strength : 0) * mass) || 2 : 2;
   showCount();
   sim!.limit = particleLimit;
   limitKept = false;
@@ -396,7 +379,7 @@ function loadScene() {
     box = { ...grid.box, wrap: wraps(edges) };
     scale = scaleNamed(scene().scale) ?? ownScale;
     units = new Units(scale, box.lx);
-    begin({ ...sample(scene(), grid.nx, grid.ny, grid.cells), edges }, { ...sceneSettings(), ...shared });
+    begin({ ...sample(scene(), grid.nx, grid.ny, grid.cells), edges }, tuned(sceneSettings(), shared));
     shared = {};
   }
   // Show all a scene has to offer when it has more than gas.
@@ -579,11 +562,9 @@ function openFile() {
       $("scene").textContent = `scene:${file.name.replace(/\.simstudio$/, "")}`;
       edges = soundEdges(saved.edges) ?? edgesOf(saved.open);
       box = { ...box, wrap: wraps(edges) };
-      // Files from before feedback had four switches name one way for both sources, and say what gas turns into.
-      const old = saved.physics as unknown as Record<string, unknown>;
-      const [heat, kick] = [old.feedback === "heat", old.feedback === "kick"];
-      const settings: Physics = { ...PLAIN, ...sound(old), ...(heat || kick ? { starHeat: heat, holeHeat: heat, starKick: kick, holeKick: kick } : {}), forming: old.forming === true || old.forming === "stars" };
-      begin({ state: saved.state, particles: saved.particles, gamma: settings.gamma, gravity: settings.strength, edges }, settings);
+      // Older files hold their settings in older forms, which `sound` still reads.
+      const settings = tuned(PLAIN, sound(saved.physics));
+      begin({ state: saved.state, particles: saved.particles, gamma: settings.gas.gamma, gravity: settings.gravity.strength, edges }, settings);
       sim.restore(saved.state, saved.particles, saved.time);
       applyPreset(present.size > 1 ? PRESETS.findIndex((p) => p.name === "everything") : 0);
       setScale(saved.scale ?? ownScale);
@@ -615,7 +596,7 @@ function toggleVideo() {
 
 /** A link that opens this scene with these physics settings. Paint is not carried: it would not fit. */
 async function copyLink() {
-  const changed = Object.fromEntries(Object.entries(physics).filter(([key, value]) => value !== sceneSettings()[key as keyof Physics]));
+  const changed = changes(sceneSettings(), physics);
   const link = `${location.origin}${location.pathname}#${new URLSearchParams({ scene: scene().name, physics: JSON.stringify(changed), ...(edgeCode(edges) === edgeCode(edgesOf(scene().open)) ? {} : { edges: JSON.stringify(edges) }), ...(scaleLocked() ? {} : { scale: JSON.stringify(scale) }) })}`;
   try {
     await navigator.clipboard.writeText(link);
@@ -683,7 +664,7 @@ function startLesson(chosen: Lesson | null) {
     applyPlayback();
     pickScene(SCENES.findIndex((each) => each.name === chosen.scene));
     if (chosen.physics) {
-      physics = { ...physics, ...chosen.physics };
+      physics = tuned(physics, chosen.physics);
       sim?.setPhysics(physics);
       showPhysicsState();
     }
@@ -1365,7 +1346,7 @@ async function fill(at: Point) {
     if (cellAt(at) < 0) return;
     const cells = flood(state, sim!.nx, sim!.ny, cellAt(at), wraps(edges));
     if (material === "gas") {
-      fillGas(state, cells, options.density, options.temperature, physics.gamma);
+      fillGas(state, cells, options.density, options.temperature, physics.gas.gamma);
       sim!.writeState(state);
       reveal("gas");
     } else {
@@ -1388,7 +1369,7 @@ async function pick(at: Point) {
     const clamp = (value: number, { min, max }: { min: number; max: number }) => Math.min(max, Math.max(min, value));
     const limits = (key: string) => SLIDERS.find((slider) => slider.key === key)!;
     densities.gas = clamp(rho, limits("density"));
-    options.temperature = clamp(((physics.gamma - 1) * (energy - (0.5 * (mx * mx + my * my)) / rho)) / rho, limits("temperature"));
+    options.temperature = clamp(((physics.gas.gamma - 1) * (energy - (0.5 * (mx * mx + my * my)) / rho)) / rho, limits("temperature"));
     material = "gas";
     // Like Paint, go straight back to painting with what was picked up.
     activeTool = icons.findIndex((icon) => icon.name === "Spray");
@@ -1434,7 +1415,7 @@ async function remember(edit = false) {
     if (from !== era) return;
     // Black holes whose reaches touch become one.
     // ponytail: looked for only when a moment is kept, a few times a second, so two flying past fast can miss each other.
-    const merged = physics.gravity ? merge(moment.particles.slice(), 2 * physics.reach * cell()) : null;
+    const merged = physics.gravity.on ? merge(moment.particles.slice(), 2 * physics.blackHoles.reach * cell()) : null;
     if (merged) {
       sim.setParticles(merged);
       notice("merger", "two black holes merged");
@@ -1479,12 +1460,12 @@ function showReadouts(last = moments.at(-1)) {
   const region = selection ?? (hover && !stroke ? disc(world(hover), 2 * cell()) : null);
   drawReadouts({
     history: moments.map((m) => ({ time: m.time, ...m.sums })),
-    spread: phase(last.state, physics.gamma, BINS),
-    ...extremes(last.state, physics.gamma),
-    spot: region && { name: selection ? "in the selection" : "under the cursor", held: held(last.state, last.particles, grid, region, physics.gamma), selected: !!selection },
-    gravity: physics.gravity ? physics.strength : 0,
-    dense: physics.forming ? physics.dense : null,
-    coldPer: physics.gravity ? (physics.strength * JEANS_CELLS) / (physics.gamma * sim.cellsPerUnit) : 0,
+    spread: phase(last.state, physics.gas.gamma, BINS),
+    ...extremes(last.state, physics.gas.gamma),
+    spot: region && { name: selection ? "in the selection" : "under the cursor", held: held(last.state, last.particles, grid, region, physics.gas.gamma), selected: !!selection },
+    gravity: physics.gravity.on ? physics.gravity.strength : 0,
+    dense: physics.starFormation.on ? physics.starFormation.dense : null,
+    coldPer: physics.gravity.on ? (physics.gravity.strength * JEANS_CELLS) / (physics.gas.gamma * sim.cellsPerUnit) : 0,
     tell: (kind, value) => units.tell(kind, value),
   });
 }
@@ -1514,7 +1495,7 @@ function rewind(moment: Moment) {
   if (JSON.stringify(moment.edges) !== JSON.stringify(edges)) {
     edges = structuredClone(moment.edges);
     box = { ...box, wrap: wraps(edges) };
-    sim.setState({ state: moment.state, particles: moment.particles, gamma: physics.gamma, gravity: physics.strength, edges });
+    sim.setState({ state: moment.state, particles: moment.particles, gamma: physics.gas.gamma, gravity: physics.gravity.strength, edges });
     sim.setPhysics(physics);
     view = pan(view, 0, 0, canvas.clientWidth, canvas.clientHeight, box);
     showEdgesState();
@@ -1730,7 +1711,7 @@ function finishStroke() {
       const grid = { nx: sim.nx, ny: sim.ny, cellsPerUnit: sim.cellsPerUnit, wrap: wraps(edges) };
       if (thrown) void edit((state) => kick(state, new Float32Array(0), grid, disc(from, radius), () => [vx, vy]));
     } else {
-      const rows = stamp(options.stamp, origin, radius, options.density, physics.gravity ? physics.strength : 0, choices.turns === "anticlockwise", options.grain);
+      const rows = stamp(options.stamp, origin, radius, options.density, physics.gravity.on ? physics.gravity.strength : 0, choices.turns === "anticlockwise", options.grain);
       void put(rows.map(([x, y, u, v, ...rest]) => [x, y, u + vx, v + vy, ...rest]));
     }
   }
@@ -1877,7 +1858,7 @@ const showPhysicsTabs = physicsPanel(
   $("physics"),
   () => physics,
   (changed) => {
-    physics = { ...physics, ...changed };
+    physics = tuned(physics, changed);
     sim?.setPhysics(physics);
     showPhysicsState();
     showLesson();
@@ -1941,7 +1922,7 @@ async function takeEdges() {
     edges = next;
     box = { ...box, wrap: wraps(edges) };
     // The solver is told the edges as it is told a new start, so it is started again from where it stands.
-    sim.setState({ state: now.state, particles: now.particles, gamma: physics.gamma, gravity: physics.strength, edges });
+    sim.setState({ state: now.state, particles: now.particles, gamma: physics.gas.gamma, gravity: physics.gravity.strength, edges });
     sim.setPhysics(physics);
     sim.restore(now.state, now.particles, now.time);
     view = pan(view, 0, 0, canvas.clientWidth, canvas.clientHeight, box);
@@ -2059,7 +2040,7 @@ async function start() {
       });
     }
 
-    renderer!.draw(layers, physics.gamma, faint, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
+    renderer!.draw(layers, physics.gas.gamma, faint, view, box, canvas.width, canvas.height, canvas.width / canvas.clientWidth);
     if (wantPicture) {
       wantPicture = false;
       withBars().toBlob((blob) => blob && download(blob, "simulation.png"));

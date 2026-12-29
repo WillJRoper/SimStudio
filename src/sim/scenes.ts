@@ -3,7 +3,8 @@
  * given, whose longer side has length 1.
  */
 import type { Box } from "../view";
-import type { Physics, Start } from "./gas";
+import type { Start } from "./gas";
+import type { Tuning } from "./physics";
 import { PARTICLE_FLOATS } from "./gravity";
 
 export type FieldName = "density" | "temperature" | "speed";
@@ -27,7 +28,7 @@ export interface Scene {
   /** Gravitational constant; gravity is off without it. */
   gravity?: number;
   /** Physics switched on or tuned beyond gravity, which `gravity` sets. */
-  physics?: Partial<Physics>;
+  physics?: Tuning;
   /** Primitive gas state (density, vx, vy, pressure) at a point in the box. */
   at(x: number, y: number, box: Box): [number, number, number, number];
   /** Particles as (x, y, vx, vy, mass, kind) each; kind is 0 for stars, 1 for dark matter. */
@@ -153,7 +154,7 @@ export const SCENES: Scene[] = [
     open: true,
     logDensity: true,
     // Heat alone is glowed away by dense gas before it can act; half as a kick is what blows the cloud apart.
-    physics: { cooling: true, forming: true, starHeat: true, starKick: true, holeHeat: true },
+    physics: { cooling: { on: true }, starFormation: { on: true }, feedback: { starHeat: true, starKick: true, holeHeat: true } },
     ranges: { density: [0.01, 100], temperature: [0, 2], speed: [0, 1.5] },
     at(x, y, box) {
       const size = 0.2 * Math.min(box.lx, box.ly);
@@ -183,7 +184,7 @@ export const SCENES: Scene[] = [
     open: true,
     logDensity: true,
     // A small share to stars each time, or so dense a cloud would turn half of itself into them.
-    physics: { cooling: true, forming: true, efficiency: 0.03, starHeat: true, starKick: true, holeHeat: true },
+    physics: { cooling: { on: true }, starFormation: { on: true, efficiency: 0.03 }, feedback: { starHeat: true, starKick: true, holeHeat: true } },
     ranges: { density: [0.05, 1000], temperature: [0, 0.3], speed: [0, 1.5] },
     at(x, y, box) {
       const r2 = (x - box.lx / 2) ** 2 + (y - box.ly / 2) ** 2;
@@ -203,7 +204,7 @@ export const SCENES: Scene[] = [
     open: true,
     logDensity: true,
     // The gas that piles up where the two meet cools and makes a burst of new stars.
-    physics: { cooling: true, forming: true, starHeat: true, starKick: true },
+    physics: { cooling: { on: true }, starFormation: { on: true }, feedback: { starHeat: true, starKick: true } },
     ranges: { density: [0.03, 30], temperature: [0, 1.5], speed: [0, 1.5] },
     at(x, y, box) {
       const { a, spread, at } = haloes(box, this.gravity!);
@@ -244,7 +245,7 @@ export const SCENES: Scene[] = [
     logDensity: true,
     bodies: 6,
     // Bulbs alone, as on his table: the gas is too thin to matter and is held still.
-    physics: { hydro: false },
+    physics: { gas: { on: false } },
     ranges: { density: [0.01, 1], temperature: [0, 8], speed: [0, 1.5] },
     at() {
       return [1e-4, 0, 0, 4e-4];
@@ -311,7 +312,7 @@ export const SCENES: Scene[] = [
     open: true,
     logDensity: true,
     bodies: 5,
-    physics: { hydro: false },
+    physics: { gas: { on: false } },
     ranges: { density: [0.01, 1], temperature: [0, 8], speed: [0, 1.5] },
     at() {
       return [1e-4, 0, 0, 4e-4];
@@ -358,7 +359,7 @@ export const SCENES: Scene[] = [
     open: true,
     logDensity: true,
     // A hungry hole with gentle feedback: it grows while its heat keeps opening a gap around it.
-    physics: { cooling: true, holeHeat: true, appetite: 5, sinkEnergy: 0.3 },
+    physics: { cooling: { on: true }, blackHoles: { appetite: 5 }, feedback: { holeHeat: true, holeEnergy: 0.3 } },
     ranges: { density: [0.01, 30], temperature: [0, 8], speed: [0, 1.5] },
     at(x, y, box) {
       const size = 0.12 * Math.min(box.lx, box.ly);

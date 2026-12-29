@@ -3,7 +3,8 @@
  * Open the app with `?check` on the address to run them.
  */
 import type { Gpu } from "../gpu";
-import { GasSim, PLAIN } from "./gas";
+import { GasSim } from "./gas";
+import { PLAIN, tuned } from "./physics";
 import { sampleAt } from "./riemann";
 import { PARTICLE_FLOATS } from "./gravity";
 import { disc, sample, SCENES, type Scene } from "./scenes";
@@ -169,7 +170,7 @@ async function starFormation(sim: GasSim): Promise<CheckResult> {
     return { sum, formed: particles.length / PARTICLE_FLOATS };
   };
   sim.setState(sample(scene, N, N, N));
-  sim.setPhysics({ ...PLAIN, gamma: scene.gamma, gravity: true, cooling: true, forming: true, efficiency: 0.5, starHeat: true, starKick: true });
+  sim.setPhysics(tuned(PLAIN, { gas: { gamma: scene.gamma }, gravity: { on: true }, cooling: { on: true }, starFormation: { on: true, efficiency: 0.5 }, feedback: { starHeat: true, starKick: true } }));
   const before = await mass();
   sim.runUntil(0.25);
   for (let i = 0; i < 12; i++) {
