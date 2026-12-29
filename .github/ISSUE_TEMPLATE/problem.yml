@@ -1,0 +1,36 @@
+name: Report a problem
+description: Something broke, looked wrong, ran slowly or was confusing.
+labels: [early testing]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what you saw instead. A screenshot or a saved .simstudio file helps a lot.
+    validations:
+      required: true
+  - type: input
+    id: scene
+    attributes:
+      label: Scene
+      description: The scene you were in, or "blank canvas".
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 143
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Computer or phone, and its graphics card if you know it.
+      placeholder: MacBook Air M2
+    validations:
+      required: true
+  - type: textarea
+    id: notices
+    attributes:
+      label: Notices or messages
+      description: Anything SimStudio said at the time (the `notices` list in the top bar keeps them).

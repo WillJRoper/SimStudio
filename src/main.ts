@@ -715,6 +715,8 @@ else $("lessons").onclick = () => void ask("Lessons are coming soon.\n\nGuided w
 menu($("help"), () => [
   { label: "tour", run: () => tour(TOUR) },
   { label: "keys", run: () => void ask(KEY_HELP, "close", "") },
+  // A stand has no business sending visitors off to GitHub.
+  ...(location.search.includes("kiosk") ? [] : [{ label: "report a problem", run: () => void window.open("https://github.com/WillJRoper/SimStudio/issues/new/choose", "_blank", "noopener") }]),
   { label: `${theme === "dark" ? "light" : "dark"} theme`, rule: true, run: toggleTheme },
 ]);
 
