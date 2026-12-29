@@ -9,6 +9,18 @@ npm test         # unit tests
 npm run build    # type check and static build into dist/
 ```
 
+## Early testing
+
+SimStudio runs at <https://willjroper.github.io/SimStudio/> and is in early testing. Expect rough edges:
+
+- It needs WebGPU: a current Chrome, Edge or Safari. Firefox may say it is not supported.
+- Guided lessons are not in yet; the `lessons` button says so.
+- If the graphics device is lost (a laptop waking from sleep, say) the app asks for a reload, and unsaved work goes with it. `file` → `save` often.
+
+Found a problem, or something confusing or slow? `help` → `report a problem` opens a GitHub issue with the questions worth answering: what happened, the scene, the browser and the device.
+
+Licensed under the GPL, version 3 (`LICENSE`).
+
 Look and feel: `DESIGN.md`. Logo and icon drawings: `design/`.
 
 The solvers need a real GPU, so their checks (shock tube against the exact solution, mass conservation with and without star formation, gravitational potential of a density wave, energy of collapsing stars) run in the browser: open the app with `?check` on the address.
