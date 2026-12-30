@@ -222,7 +222,8 @@ async function copyLink() {
     await navigator.clipboard.writeText(link);
     note("link copied");
   } catch {
-    location.hash = link.split("#")[1];
+    // (Setting location.hash would fire hashchange, which reloads the page and loses the paint)
+    history.replaceState(null, "", link);
     note("link is in the address bar");
   }
 }
