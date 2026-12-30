@@ -98,7 +98,8 @@ export const KEPT = 0.9;
  *
  * Density falls as 1 / (1 + r²/a²)² out to 3a, and random speeds are `spread`
  * each way everywhere, which balances a total mass of 2 spread² / G. `turn` is
- * the share of that support given as spin instead, anticlockwise: 0 is a round
+ * the share of that support given as spin instead (anticlockwise with y up, so clockwise on
+ * screen, where y runs down): 0 is a round
  * swarm, near 1 a cold spinning disc.
  *
  * @param cx The centre of the clump, across.

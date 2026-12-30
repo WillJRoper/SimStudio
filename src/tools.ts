@@ -187,12 +187,12 @@ export function fillParticles(cells: number[], nx: number, cellsPerUnit: number,
  * @param radius How far out the clump reaches.
  * @param density The surface density at its centre.
  * @param gravity The strength of gravity.
- * @param clockwise Which way a disc turns: anticlockwise unless this is set.
+ * @param anticlockwise Which way a disc turns on screen (where y runs down): clockwise unless this is set.
  * @param grain The mass of one particle, unless that would take too many.
  *
  * @returns The new particles, one row each.
  */
-export function stamp(what: Exclude<Stamp, "gas cloud">, centre: Point, radius: number, density: number, gravity: number, clockwise = false, grain = PARTICLE_MASS): Row[] {
+export function stamp(what: Exclude<Stamp, "gas cloud">, centre: Point, radius: number, density: number, gravity: number, anticlockwise = false, grain = PARTICLE_MASS): Row[] {
   // A cluster is a tight knot; a galaxy and a halo fill the ring.
   const a = radius / (what === "star cluster" ? 5 : 3);
 
@@ -203,8 +203,9 @@ export function stamp(what: Exclude<Stamp, "gas cloud">, centre: Point, radius: 
   // The speeds that balance the clump's own gravity
   const spread = Math.sqrt((gravity * whole) / 2);
 
-  // Make the clump (a disc galaxy mostly spins), flipping the velocities to turn it clockwise
+  // Make the clump (a disc galaxy mostly spins). A clump turns clockwise on screen as it comes,
+  // so we flip the velocities to turn it the other way
   return clump(centre[0], centre[1], a, count, spread, what === "disc galaxy" ? 0.9 : 0).map(([x, y, vx, vy]) => [
-    x, y, clockwise ? -vx : vx, clockwise ? -vy : vy, (KEPT * whole) / count, what === "dark halo" ? 1 : 0,
+    x, y, anticlockwise ? -vx : vx, anticlockwise ? -vy : vy, (KEPT * whole) / count, what === "dark halo" ? 1 : 0,
   ]);
 }
