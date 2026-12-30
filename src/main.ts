@@ -58,7 +58,14 @@ async function start() {
 
   // A sleeping laptop or a driver fault can take the device away; without this the canvas
   // just freezes.
-  void app.gpu.device.lost.then(() => message("The graphics device was lost, so the simulation has stopped. Reload the page to start again."));
+  let lost = false;
+  void app.gpu.device.lost.then(() => {
+    // Stop playing and stop the frame loop, so we do not keep asking a dead device for things
+    lost = true;
+    app.playing = false;
+    applyPlayback();
+    message("The graphics device was lost, so the simulation has stopped. Reload the page to start again.");
+  });
 
   // Ok, we have a device. Set up the drawing.
   app.renderer = new FieldRenderer(app.gpu);
@@ -91,6 +98,9 @@ async function start() {
    * @param now The page's clock at this frame, in milliseconds.
    */
   const frame = (now: number) => {
+    // Is the device gone? Then there is nothing left to draw with, and the loop ends here.
+    if (lost) return;
+
     // How long since the last frame? (Capped, so a pause in another tab is not made up for.)
     const elapsed = Math.min(0.05, (now - last) / 1000);
     last = now;
