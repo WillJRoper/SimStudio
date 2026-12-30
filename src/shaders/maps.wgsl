@@ -1,13 +1,14 @@
 // Bin the particles onto a grid so they can be drawn as maps.
 // Each cell holds, for stars then dark matter: surface density, and density
 // times speed; then how deep it lies inside the nearest black hole's reach;
-// then the stars' density times the time they formed, for their age.
+// then the stars' density times the time they formed, and the density of
+// those stars alone (no black holes), for their age.
 
 // How many times finer the map is than the gas grid, each way.
 const FINER = 2;
 
 // Values per map cell. Must match the field shader and the renderer.
-const SLOTS = 6u;
+const SLOTS = 7u;
 
 // The settings and the clock
 @group(0) @binding(0) var<storage, read> params: Params;
@@ -56,8 +57,8 @@ fn bump(d: f32) -> vec3f {
 //
 // One thread per particle: `id.x` counts through those in use. Nothing comes
 // back: the particle's density, its density times speed and (for a star) its
-// density times birth time are added to the map cells around it, and a black
-// hole marks its reach.
+// density times birth time, with the density that goes with it, are added to
+// the map cells around it, and a black hole marks its reach.
 @compute @workgroup_size(64)
 fn bin(@builtin(global_invocation_id) id: vec3u) {
   // Nothing to do if we are past the last particle, or this one has been removed
@@ -120,11 +121,16 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
         // (1 - q²)² over a disc sums to a third of its area
         let share = density * (1.0 - q * q) * (1.0 - q * q) * 3.0 / (3.14159265 * size * size);
 
-        // Add the density and the density times speed, and for stars the density times birth time
+        // Add the density and the density times speed
         let k = SLOTS * u32(w.y * n.x + w.x) + first;
         add(k, share);
         add(k + 1u, share * speed);
-        if (first == 0u) { add(k - first + 5u, share * p.born); }
+
+        // Is it a star? Then its birth time counts towards the age (a black hole has none)
+        if (p.kind == 0.0) {
+          add(k + 5u, share * p.born);
+          add(k + 6u, share);
+        }
       }
     }
 
@@ -140,11 +146,16 @@ fn bin(@builtin(global_invocation_id) id: vec3u) {
       if (offGrid(w, n)) { continue; }
       w = (w % n + n) % n;
 
-      // Add the density and the density times speed, and for stars the density times birth time
+      // Add the density and the density times speed
       let k = SLOTS * u32(w.y * n.x + w.x) + first;
       add(k, density * wx[i] * wy[j]);
       add(k + 1u, density * wx[i] * wy[j] * speed);
-      if (first == 0u) { add(SLOTS * u32(w.y * n.x + w.x) + 5u, density * wx[i] * wy[j] * p.born); }
+
+      // Is it a star? Then its birth time counts towards the age (a black hole has none)
+      if (p.kind == 0.0) {
+        add(k + 5u, density * wx[i] * wy[j] * p.born);
+        add(k + 6u, density * wx[i] * wy[j]);
+      }
     }
   }
 }

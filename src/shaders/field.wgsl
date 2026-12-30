@@ -34,7 +34,7 @@ struct Uniforms {
 const FINER = 2;
 
 // Values per map cell; see the map shader.
-const SLOTS = 6;
+const SLOTS = 7;
 
 // The view, the box and the layers
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -106,16 +106,18 @@ fn gasValue(world: vec2f, property: f32) -> f32 {
   );
 }
 
-// Density, density-times-speed and density-times-birth-time of one kind of particle in a map cell.
+// Density, density-times-speed, density-times-birth-time and the density those birth times belong
+// to (the stars without the black holes) of one kind of particle in a map cell.
 //
 // `cell` is the map cell (one off the grid goes to its stand-in) and `slot`
 // where that kind's values start among the cell's: 0 for stars, 2 for dark
-// matter. We get back the three, in that order.
-fn mapAt(cell: vec2i, slot: i32) -> vec3f {
+// matter. We get back the four, in that order.
+fn mapAt(cell: vec2i, slot: i32) -> vec4f {
   let dims = FINER * vec2i(textureDimensions(state));
   let w = inGrid(cell, dims);
   let k = SLOTS * (w.y * dims.x + w.x) + slot;
-  return vec3f(maps[k], maps[k + 1], maps[SLOTS * (w.y * dims.x + w.x) + 5]);
+  let ages = SLOTS * (w.y * dims.x + w.x) + 5;
+  return vec4f(maps[k], maps[k + 1], maps[ages], maps[ages + 1]);
 }
 
 // Particles: 0 surface density, 1 mean speed, 2 mean age (stars only), blended like the gas.
@@ -136,7 +138,7 @@ fn particleValue(world: vec2f, slot: i32, property: f32) -> vec2f {
 
   // Speed or age? Divide the density back out (where there is any) to get the mean
   if (property == 1.0) { return vec2f(select(0.0, found.y / found.x, found.x > 0.0), found.x); }
-  if (property == 2.0) { return vec2f(select(0.0, u.time - found.z / found.x, found.x > 0.0), found.x); }
+  if (property == 2.0) { return vec2f(select(0.0, u.time - found.z / found.w, found.w > 0.0), found.x); }
 
   // If not, it's the density itself
   return found.xx;
